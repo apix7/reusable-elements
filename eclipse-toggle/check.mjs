@@ -1,0 +1,326 @@
+// Interaction, layout and animation checks. The component and the examples
+// must work offline. Playwright and Chromium are only used by this test.
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const {chromium}=createRequire(import.meta.url)('playwright-core');
+const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
+const base=process.env.ECLIPSE_DEMO || '.';
+const file=name=>pathToFileURL(resolve(base,name)).href;
+const errors=[], requests=[], reports=[];
+const shotDir='shots/motion';
+await mkdir(shotDir,{recursive:true});
+
+async function open(pageName,width,height,options={}) {
+  const page=await browser.newPage({viewport:{width,height},offline:true,...options});
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('request',r=>{ if(!r.url().startsWith('file:')) requests.push(r.url()); });
+  await page.addInitScript(()=>{
+    const create=document.createElement.bind(document);
+    document.createElement=(name,...args)=>{
+      if (['video','audio','source','img'].includes(name)) throw Error('Unexpected media element');
+      return create(name,...args);
+    };
+    window.changes=[];
+    document.addEventListener('change',e=>changes.push(e.detail.theme));
+    window.part=selector=>document.querySelector('eclipse-toggle').shadowRoot.querySelector(selector);
+    window.rect=selector=>{
+      const {x,y,width,height}=part(selector).getBoundingClientRect();
+      return [x,y,width,height];
+    };
+  });
+  page.setDefaultTimeout(9000);
+  await page.goto(file(pageName));
+  await page.waitForFunction(()=>customElements.get('eclipse-toggle') && part('button').offsetWidth>0);
+  return page;
+}
+const checked=async(page,dark)=>assert.equal(
+  await page.getByRole('switch').first().getAttribute('aria-checked'),String(dark));
+const idle=page=>page.waitForFunction(()=>!part('.moon').getAnimations().length);
+const closeTo=(a,b,tol=.05)=>assert.ok(Math.abs(a-b)<=tol,a+' ≠ '+b);
+const shot=(page,name)=>page.screenshot({path:shotDir+'/'+name+'.png'});
+
+// Measure the rendered particles about the sun, independently of the
+// component's path equations. Normalize to the same units at every size.
+const dust=page=>page.evaluate(async()=>{
+  await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+  const canvas=part('.dust'), n=canvas.width;
+  const pixels=canvas.getContext('2d').getImageData(0,0,n,n).data;
+  let alpha=0, sum=0;
+  for(let i=3;i<pixels.length;i+=4) {
+    const a=pixels[i];
+    if (!a) continue;
+    const pixel=i>>2, x=pixel%n+.5-n/2, y=Math.floor(pixel/n)+.5-n/2;
+    sum+=a*Math.sqrt(x*x+y*y);
+    alpha+=a;
+  }
+  return alpha ? 1440*sum/(n*alpha) : 0;
+});
+
+async function scrubParticles(page,layout) {
+  const [left,top,d]=await page.evaluate(()=>rect('.moon'));
+  const travel=(await page.evaluate(()=>rect('button')[2]))*481/912;
+  const x=left+d/2,y=top+d/2;
+  const move=async(fraction,offset=0)=>{
+    await page.mouse.move(x+travel*fraction+offset,y);
+    return dust(page);
+  };
+  assert.equal(await dust(page),0);
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  const radii=[];
+  for (const p of [.24,.37,.5,.63,.74,.85,.95]) {
+    const radius=await move(p);
+    assert.ok(radius>0 && (!radii.length || radius<radii.at(-1)), 'Inward motion at '+p);
+    radii.push(radius);
+    if(layout==='scene' && (p===.37 || p===.85)) await shot(page,'drag-'+Math.round(p*100));
+    if(p===.63) {
+      await shot(page,layout==='scene'?'trails':'header-trails');
+      await page.waitForTimeout(350);
+      assert.equal(await dust(page),radius,'Particles moved while the moon was still');
+      const step=await move(p,1);
+      assert.ok(step<radius && step>radius-12,'One-pixel drag did not move the particles smoothly');
+      assert.equal(await move(p),radius,'Reversing one pixel changed the particle path');
+    }
+  }
+  assert.ok(radii[0]-radii.at(-1)>150);
+  assert.equal(await move(1),0);
+  assert.equal(await move(.5),radii[2]);
+  assert.equal(await move(0),0);
+  await page.mouse.up();
+  await checked(page,false);
+  assert.deepEqual(await page.evaluate(()=>changes),[]);
+  reports.push({layout,dragRadii:radii.map(Math.round)});
+  console.log('PASS',layout,'inward drag, hold, one-pixel step and reversal',radii.map(Math.round));
+}
+
+async function sampleTravel(page,label,toDark) {
+  const rows=await page.evaluate(async()=>{
+    const rows=[];
+    const sample=t=>{
+      rows.push([t,...rect('.face'),...rect('button'),window.scrollX,window.scrollY,
+        document.documentElement.scrollWidth,document.documentElement.scrollHeight]);
+    };
+    sample(performance.now());
+    part('button').click();
+    do {
+      await new Promise(resolve=>requestAnimationFrame(t=>{sample(t);resolve();}));
+      if (rows.length>500) throw Error('Animation did not finish');
+    } while(part('.moon').getAnimations().length);
+    await new Promise(resolve=>requestAnimationFrame(t=>{sample(t);resolve();}));
+    return rows;
+  });
+  assert.ok(rows.length>4);
+  const first=rows[0],last=rows.at(-1), sign=toDark?1:-1;
+  const travel=first[7]*481/912;
+  closeTo(first[3],first[4]);
+  closeTo(sign*(last[1]-first[1]),travel,.1);
+  let worst=0;
+  for(const [index,row] of rows.entries()){
+    for(let i=2;i<row.length;i++){
+      worst=Math.max(worst,Math.abs(row[i]-first[i]));
+      closeTo(row[i],first[i]);
+    }
+    if(index) assert.ok((row[1]-rows[index-1][1])*sign>=-.02,'Unexpected reversal at '+index);
+  }
+  await checked(page,toDark);
+  reports.push({layout:label,theme:toDark?'dark':'light',samples:rows.length,
+    diameter:first[3],maxGeometryChange:Number(worst.toFixed(5))});
+  console.log('PASS',label,toDark?'night':'day',rows.length,'samples, max geometry change',worst);
+}
+
+try {
+  const page=await open('index.html',960,720);
+  const button=page.getByRole('switch',{name:'Dark mode'});
+  assert.equal(await page.evaluate(()=>part('.world').querySelectorAll('img,video,audio,source').length),0);
+  await page.mouse.click(30,28);
+  await checked(page,false);
+  await shot(page,'day');
+  await scrubParticles(page,'scene');
+  await sampleTravel(page,'scene',true);
+  assert.equal(await dust(page),0);
+  await shot(page,'night');
+  await sampleTravel(page,'scene',false);
+
+  // Scrub the real CSS translation while the JS lighting reads its time.
+  // Interrupt it in both directions and measure the before/after positions
+  // in the same task so no elapsed animation time can hide a snap.
+  const jump=await page.evaluate(async()=>{
+    const el=document.querySelector('eclipse-toggle');
+    let worst=0;
+    for(const t of [.23,.45,.63,.84,.54,.78]){
+      el.dark=!el.dark;
+      const animation=part('.moon').getAnimations()[0];
+      animation.pause();
+      animation.currentTime=animation.effect.getTiming().duration*t;
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      const before=rect('.moon');
+      el.dark=!el.dark;
+      const after=rect('.moon');
+      worst=Math.max(worst,...before.map((value,i)=>Math.abs(value-after[i])));
+      const back=part('.moon').getAnimations()[0];
+      back.finish();
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+    }
+    return worst;
+  });
+  assert.ok(jump<.09,'Reversal jumped '+jump+'px');
+  console.log('PASS reversals, maximum handoff change',jump);
+  await idle(page);
+  await page.evaluate(()=>{window.changes=[];});
+  const [left,top,diameter]=await page.evaluate(()=>rect('.moon'));
+  const travel=(await button.boundingBox()).width*481/912;
+  const x=left+diameter/2, y=top+diameter/2;
+  const drag=async fraction=>{
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+fraction*travel,y,{steps:7});
+    const m=await page.evaluate(()=>rect('.moon'));
+    closeTo(m[0],left+fraction*travel,.2);
+    closeTo(m[1],top);
+    closeTo(m[2],diameter);
+    await page.mouse.up();
+    const released=await page.evaluate(()=>rect('.moon'));
+    closeTo(released[1],top);
+    closeTo(released[2],diameter);
+    await idle(page);
+  };
+  await drag(.28);
+  await checked(page,false);
+  assert.deepEqual(await page.evaluate(()=>changes),[]);
+  await drag(.79);
+  await checked(page,true);
+  assert.deepEqual(await page.evaluate(()=>changes),['dark']);
+  console.log('PASS partial drag, direct finger tracking and full drag');
+
+  await page.evaluate(()=>{
+    const el=document.querySelector('eclipse-toggle');
+    el.dark=false;
+    const anim=part('.moon').getAnimations()[0];
+    anim.pause();
+    anim.currentTime=anim.effect.getTiming().duration*.4;
+  });
+  const paused=await page.evaluate(()=>rect('.moon'));
+  await page.mouse.move(paused[0]+diameter/2,y);
+  await page.mouse.down();
+  const grabbed=await page.evaluate(()=>rect('.moon'));
+  closeTo(grabbed[0],paused[0]);
+  await page.mouse.move(paused[0]+diameter/2-25,y);
+  closeTo((await page.evaluate(()=>rect('.moon')))[0],paused[0]-25,.15);
+  await page.mouse.up();
+  await idle(page);
+  await checked(page,true);
+  console.log('PASS mid-slide grab and interrupted return');
+
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.mouse.move(x+travel,y);
+  await page.mouse.down();
+  await page.mouse.move(x+travel*.66,y);
+  assert.equal(await dust(page),0);
+  await page.mouse.up();
+  await button.focus();
+  for (const [key,on] of [['ArrowLeft',false],['Space',true],['Enter',false],['ArrowRight',true]]) {
+    await page.keyboard.press(key);
+    await checked(page,on);
+    assert.equal(await page.evaluate(()=>part('.moon').getAnimations().length),0);
+  }
+  await page.locator('eclipse-toggle').evaluate(el=>el.disabled=true);
+  await page.mouse.click(x,y);
+  await checked(page,true);
+  assert.equal(await button.isDisabled(),true);
+  console.log('PASS keyboard, reduced motion and disabled state');
+  await page.close();
+
+  const compact=await open('compact.html',640,360);
+  await shot(compact,'header');
+  await scrubParticles(compact,'header');
+  await sampleTravel(compact,'header',true);
+  assert.equal(await compact.evaluate(()=>document.documentElement.dataset.theme),'dark');
+  await compact.reload();
+  await checked(compact,true);
+  await sampleTravel(compact,'header',false);
+  await compact.evaluate(()=>{
+    document.documentElement.dir='rtl';
+    document.body.style='display:flex;justify-content:flex-start;align-items:center';
+    document.body.innerHTML='<eclipse-toggle sync label="حالت تاریک"></eclipse-toggle><eclipse-toggle sync></eclipse-toggle>';
+  });
+  await compact.getByRole('switch',{name:'حالت تاریک'}).click();
+  await idle(compact);
+  assert.deepEqual(await compact.evaluate(()=>[...document.querySelectorAll('eclipse-toggle')].map(e=>e.theme)),['dark','dark']);
+  assert.equal(await compact.evaluate(()=>document.documentElement.scrollWidth),640);
+  console.log('PASS persistence, two synced switches, RTL label and clipped overflow');
+  // Art can extend past the switch without enlarging its host page, even
+  // in a toolbar that sits flush against the right side of the viewport.
+  const overflow=await compact.evaluate(async()=>{
+    document.documentElement.dir='ltr';
+    document.body.style='display:block;min-height:1800px;margin:0';
+    document.body.innerHTML='<header style="display:flex;justify-content:flex-end"><eclipse-toggle style="width:96px"></eclipse-toggle></header>';
+    window.scrollTo(0,500);
+    const el=document.querySelector('eclipse-toggle');
+    const measure=()=>[document.documentElement.scrollWidth,document.documentElement.scrollHeight,scrollX,scrollY];
+    const start=measure();
+    el.dark=true;
+    for(let i=0;i<45;i++){
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      if (measure().join()!==start.join()) throw Error('Page scrolled or resized at frame '+i);
+    }
+    return start;
+  });
+  assert.deepEqual(overflow,[640,1800,0,500]);
+  console.log('PASS right-aligned switch leaves document size and scroll position unchanged');
+  await compact.close();
+
+  const mobile=await open('index.html',390,844,{deviceScaleFactor:2,hasTouch:true,isMobile:true});
+  const touch=await mobile.context().newCDPSession(mobile);
+  const [mx,my,md]=await mobile.evaluate(()=>rect('.moon'));
+  const slide=(type,p)=>touch.send('Input.dispatchTouchEvent',{type,
+    touchPoints:type==='touchEnd' ? [] : [{x:mx+md/2+p*md*481/378,y:my+md/2}]});
+  await slide('touchStart',0);
+  await slide('touchMove',.33);
+  const outer=await dust(mobile);
+  await slide('touchMove',.69);
+  const inner=await dust(mobile);
+  assert.ok(inner>0 && outer>inner,'Touch drag did not draw particles inward');
+  await slide('touchMove',0);
+  await slide('touchEnd');
+  await idle(mobile);
+  await checked(mobile,false);
+  assert.equal(await dust(mobile),0);
+  await touch.detach();
+  await mobile.getByRole('switch').tap();
+  await checked(mobile,true);
+  await idle(mobile);
+  const {width,height}=await mobile.getByRole('switch').boundingBox();
+  closeTo(width/height,912/431,.01);
+  assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
+  await mobile.setViewportSize({width:844,height:390});
+  await mobile.waitForFunction(()=>rect('button')[2]>300);
+  const disc=await mobile.evaluate(()=>rect('.moon'));
+  closeTo(disc[2],disc[3]);
+  console.log('PASS mobile touch, high DPR and rotation');
+  await mobile.close();
+
+  const plain=await open('compact.html',480,320);
+  await plain.evaluate(()=>{
+    // A site can disable animation APIs or block storage.
+    part('.moon').animate=undefined;
+    Object.defineProperty(window,'localStorage',{get(){throw Error('Storage not available');}});
+  });
+  const start=await plain.evaluate(()=>rect('.moon'));
+  await plain.getByRole('switch').click();
+  await plain.waitForFunction(x=>rect('.moon')[0]>x+79,start[0]);
+  await checked(plain,true);
+  closeTo((await plain.evaluate(()=>rect('.moon')))[2],start[2]);
+  await plain.close();
+  console.log('PASS standalone fallback when the animation API and storage are unavailable');
+
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(requests,[]);
+  console.log('PASS no external requests or media');
+  await writeFile(shotDir+'/motion.json',JSON.stringify({reports,reversalJump:jump},null,2));
+} finally {
+  await browser.close();
+}

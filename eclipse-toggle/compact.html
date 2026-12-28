@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Eclipse · Site switch</title>
+  <style>
+    html { color-scheme: light; background: var(--eclipse-sky,#e1e1e1) }
+    html[data-theme="dark"] { color-scheme: dark; background: var(--eclipse-sky,#101116) }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center }
+    eclipse-toggle { width: min(152px, 46vw) }
+  </style>
+  <script defer src="./eclipse-toggle.js"></script>
+</head>
+<body>
+  <eclipse-toggle sync sky></eclipse-toggle>
+</body>
+</html>
