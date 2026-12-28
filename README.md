@@ -4,7 +4,7 @@ Standalone web components for any site that can load JavaScript. Each component 
 
 ## Eclipse Toggle
 
-Drag a cratered moon across the sun to switch between light and dark themes. The stars curve inward with your drag and accelerate near the sun. Pause to hold them in place or reverse to follow their paths back.
+Drag a cratered moon across the sun to switch between light and dark themes. Stars accelerate inward and bend into arcs as a blue and amber ring wraps around the eclipse. Pause or reverse the drag to control the black-hole effect.
 
 Copy [eclipse-toggle.js](./eclipse-toggle/eclipse-toggle.js) into your site's `/ui/` directory and add the following markup.
 
