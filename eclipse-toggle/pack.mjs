@@ -9,8 +9,7 @@ const site=join(output,'site');
 const text=name=>readFile(join(source,name),'utf8');
 const [script,index,compact]=await Promise.all(['eclipse-toggle.js','index.html','compact.html'].map(text));
 const motion=index.replace('<eclipse-toggle scene>', '<eclipse-toggle scene demo>');
-const inline=index.replace('<eclipse-toggle scene>', '<eclipse-toggle scene dark>')
-  .replace(/<style>[\s\S]*?<\/style>/,
+const inline=motion.replace(/<style>[\s\S]*?<\/style>/,
   '<style>html,body{margin:0;padding:0}eclipse-toggle[scene]{display:block;width:100%;aspect-ratio:4/3}</style>');
 function embed(html) {
   return html.replace('<script defer src="./eclipse-toggle.js"></script>','')

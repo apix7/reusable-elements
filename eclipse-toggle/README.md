@@ -60,7 +60,7 @@ The read-only `theme` property returns `light` or `dark`. The boolean properties
 
 The switch accepts clicks, touch, horizontal drags, Space, Enter and the left and right arrow keys. Drag the moon towards the sun to draw the stars inward. Slow down to follow a single star, pause to hold its position or drag back to retrace its path. Releasing the moon finishes the motion from the same position.
 
-Reduced motion skips the slide and keeps the stars and light band still. For a one-time demo, use `scene demo` without `sync`. Any input takes control.
+Reduced motion skips the slide and keeps the stars still. For a one-time demo, use `scene demo` without `sync`. Any input takes control.
 
 ## Motion and light
 
@@ -68,7 +68,7 @@ One star field supplies the moving lights and the night sky. The moon's position
 
 The glow shifts towards blue for motion towards the viewer and red for motion away. The effect is exaggerated for small screens. The moon and sun's overlap controls the eclipse lighting.
 
-During the last third of the drag, nearby stars bend into arcs around the fixed-size moon. A tilted band of blue and amber light wraps around the silhouette. The final shape remains visible in dark mode. The black-hole effect is stylized, and every strand follows the position of the switch. You can pause or reverse the effect without restarting it.
+As the eclipse closes, nearby stars sweep around the sun. Their trails follow the same curves in reverse as it opens. The warp affects only moving starlight. The moon keeps its original size and texture, and the trails fade away when you stop.
 
 ## Examples and testing
 
@@ -76,4 +76,4 @@ Open [index.html](./index.html) for the interactive scene or [compact.html](./co
 
 Run `node pack.mjs` from the component source folder to build self-contained examples in `dist/`. Open `Try-Eclipse.html` to drag the moon, `Motion.html` for a daylight-to-night round trip or `Header.html` for the smaller switch.
 
-For optional browser checks, install `playwright-core` and set `CHROME_PATH` to a Chromium executable. Run `node check.mjs` against the source or set `ECLIPSE_DEMO` to an assembled site folder. The checks cover star paths, colour shifts, the lens at rest and in reverse, one-pixel drags, the moon's size, scrolling, keyboard and touch input, theme sync, reduced motion and offline operation.
+For optional browser checks, install `playwright-core` and set `CHROME_PATH` to a Chromium executable. Run `node check.mjs` against the source or set `ECLIPSE_DEMO` to an assembled site folder. The checks cover star paths, colour shifts, one-pixel drags, pauses and reversals, the moon's size, scrolling, keyboard and touch input, theme sync, reduced motion and offline operation.

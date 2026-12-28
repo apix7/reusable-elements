@@ -53,22 +53,6 @@ const starRadius=page=>page.evaluate(async()=>{
   return Math.hypot(x+w/2-sx-sw/2,y+h/2-sy-sh/2)*912/rect('button')[2];
 });
 
-// Check the pixels that actually reach the disc canvas, including the
-// opposing colours of its wings. Keep the reference frame in the browser.
-const lens=async(page,save=false)=>page.evaluate(save=>{
-  const canvas=part('.disc'),w=canvas.width,h=canvas.height;
-  const pixels=canvas.getContext('2d').getImageData(0,0,w,h).data;
-  let light=0,blue=0,red=0;
-  for(let k=0;k<pixels.length;k+=4) {
-    const a=pixels[k+3],x=(k/4)%w;
-    light+=a;
-    if(x<.28*w) blue+=a*(pixels[k+2]-pixels[k]);
-    if(x>.72*w) red+=a*(pixels[k]-pixels[k+2]);
-  }
-  if(save) window.lensFrame=pixels;
-  return {light,blue,red,match:!!window.lensFrame && pixels.every((v,i)=>v===window.lensFrame[i])};
-},save);
-
 async function checkStarlight(page) {
   // Sample the same frame in the two directions. Most of the inclined
   // paths approach the viewer on the way in. Their colours should swap.
@@ -109,6 +93,43 @@ async function checkStarlight(page) {
   reports.push({starlight:rays});
 }
 
+async function checkWarp(page) {
+  // Inspect only genuinely curved trails on the star canvas. Their tails
+  // should switch sides when crossing the same moon position in reverse.
+  const turns=await page.evaluate(async()=>{
+    const el=document.querySelector('eclipse-toggle');
+    const canvas=part('.stars canvas'), c=canvas.getContext('2d');
+    const [x,y,w,h]=rect('.stars'), [sx,sy,sw,sh]=rect('.sun');
+    const cx=(sx+sw/2-x)*canvas.width/w, cy=(sy+sh/2-y)*canvas.height/h;
+    const frame=()=>new Promise(done=>requestAnimationFrame(done));
+    const curve=c.quadraticCurveTo, turns=[];
+    let winding;
+    c.quadraticCurveTo=function(ax,ay,bx,by) {
+      if(Math.abs(ax*by-ay*bx)>2*Math.hypot(bx,by)) {
+        const m=this.getTransform();
+        winding+=Math.sign((m.e-cx)*by-(m.f-cy)*bx);
+      }
+      return curve.call(this,ax,ay,bx,by);
+    };
+    try {
+      for(const dark of [true,false]) {
+        el.dark=dark;
+        const anim=part('.moon').getAnimations()[0];
+        anim.pause();
+        anim.currentTime=anim.effect.getTiming().duration*(dark ? .75 : .25);
+        winding=0;
+        await frame();
+        turns.push(winding);
+        anim.finish();
+        await frame();
+      }
+    } finally { delete c.quadraticCurveTo; }
+    return turns;
+  });
+  assert.ok(turns[0]<0 && turns[1]>0,'Expected reversing star trails, got '+turns);
+  console.log('PASS curved star trails in both directions');
+}
+
 async function scrubStars(page,layout) {
   const [left,top,d]=await page.evaluate(()=>rect('.moon'));
   const travel=(await page.evaluate(()=>rect('button')[2]))*481/912;
@@ -126,31 +147,18 @@ async function scrubStars(page,layout) {
     assert.ok(radius>0 && (!radii.length || radius<radii.at(-1)), 'Inward motion at '+p);
     radii.push(radius);
     if(layout==='scene' && (p===.37 || p===.85)) await shot(page,'drag-'+Math.round(p*100));
-    if(p===.63) {
-      assert.equal((await lens(page)).light,0);
-      await shot(page,layout==='scene'?'trails':'header-trails');
+    if(p===.63 || p===.85) {
+      if(p===.63) await shot(page,layout==='scene'?'trails':'header-trails');
       await page.waitForTimeout(350);
       assert.equal(await starRadius(page),radius,'Stars moved while the moon was still');
       const step=await move(p,1);
       assert.ok(step<radius && step>radius-12,'One-pixel drag did not move the stars smoothly');
       assert.equal(await move(p),radius,'Reversing one pixel changed the star path');
     }
-    if(p===.95) {
-      const disc=await lens(page,true);
-      assert.ok(disc.light>0 && disc.blue>0 && disc.red>0,'Expected both wings of the lens');
-      await shot(page,layout+'-lens');
-      await page.waitForTimeout(190);
-      assert.ok((await lens(page)).match,'Stopped lens drifted');
-      await move(p,1);
-      assert.ok(!(await lens(page)).match,'Lens did not follow a one-pixel drag');
-      await move(p);
-      assert.ok((await lens(page)).match,'Reversing a drag did not restore the same lens');
-    }
   }
   assert.ok(radii[0]-radii.at(-1)>150);
   assert.ok((radii[5]-radii[6])/.1>(radii[0]-radii[1])/.13,'Star did not accelerate inward');
   const end=await move(1);
-  assert.ok((await lens(page)).light>0);
   assert.ok(end>0 && end<radii.at(-1),'The tracked star should stay in the night sky');
   if(layout==='scene') {
     const hidden=await page.evaluate(()=>[...part('.glints').children].filter(
@@ -158,7 +166,6 @@ async function scrubStars(page,layout) {
     assert.ok(hidden>0,'Expected stars to cross behind the sun');
   }
   assert.equal(await move(.5),radii[2]);
-  assert.equal((await lens(page)).light,0);
   assert.equal(await move(0),0);
   await page.mouse.up();
   await checked(page,false);
@@ -211,6 +218,7 @@ try {
   await shot(page,'day');
   await scrubStars(page,'scene');
   await checkStarlight(page);
+  await checkWarp(page);
   await sampleTravel(page,'scene',true);
   await shot(page,'night');
   await sampleTravel(page,'scene',false);
@@ -287,12 +295,10 @@ try {
 
   await page.emulateMedia({reducedMotion:'reduce'});
   const still=await starRadius(page);
-  await lens(page,true);
   await page.mouse.move(x+travel,y);
   await page.mouse.down();
   await page.mouse.move(x+travel*.66,y);
   assert.equal(await starRadius(page),still);
-  assert.ok((await lens(page)).match,'Reduced motion should keep the lens still');
   await page.mouse.up();
   await button.focus();
   for (const [key,on] of [['ArrowLeft',false],['Space',true],['Enter',false],['ArrowRight',true]]) {
@@ -311,7 +317,6 @@ try {
   await shot(compact,'header');
   await scrubStars(compact,'header');
   await sampleTravel(compact,'header',true);
-  await shot(compact,'header-night');
   assert.equal(await compact.evaluate(()=>document.documentElement.dataset.theme),'dark');
   await compact.reload();
   await checked(compact,true);

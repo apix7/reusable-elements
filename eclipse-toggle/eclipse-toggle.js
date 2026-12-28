@@ -204,160 +204,10 @@
     return clamp(area/(Math.PI*SUN_R*SUN_R));
   }
 
-  // An edge-on disc. The far side bends into an arch and the underside
-  // appears as a narrower reflection beneath the dark silhouette.
-  const LENS_START=.69;
-  let discArt;
-  function makeHaze() {
-    // Bake a soft optical bloom once, below the resolution of the strands.
-    // This keeps the glow smooth without a full-size blur on each frame.
-    const sheet=document.createElement('canvas');
-    sheet.width=310;
-    sheet.height=228;
-    const c=sheet.getContext('2d');
-    const image=c.createImageData(sheet.width,sheet.height);
-    for(let j=0;j<sheet.height;j++) {
-      const y=(j+.5)*3-342;
-      for(let i=0;i<sheet.width;i++) {
-        const x=(i+.5)*3-465, k=(j*sheet.width+i)*4;
-        const h=Math.abs(y-9);
-        const distance=Math.abs(Math.sqrt(x*x+y*y)-R-11);
-        const ring=.45*Math.exp(-distance/29)+.28*Math.exp(-distance/7);
-        const plane=.42*Math.exp(-h/19)+.24*Math.exp(-h/49);
-        const edge=1-smooth(275,455,Math.abs(x));
-        const cool=1-smooth(-259,237,x);
-        image.data[k]=255-123*cool;
-        image.data[k+1]=117+76*cool;
-        image.data[k+2]=49+206*cool;
-        image.data[k+3]=255*edge*(ring+plane)*(1-smooth(290,334,Math.abs(y)));
-      }
-    }
-    c.putImageData(image,0,0);
-    return sheet;
-  }
-
-  function gasColour(c) {
-    return stops(c.createLinearGradient(-452,0,452,0),[
-      [0,'#739cff00'],[.06,'#77acff16'],[.17,'#85beffc9'],[.285,'#d4f4ff'],
-      [.42,'#fff1ce'],[.62,'#ffd898'],[.77,'#ff9949e6'],[.93,'#ed533c25'],[1,'#ff5d2e00']
-    ]);
-  }
-  function ribbon(c,f,side,spread) {
-    const r=R+5+(side<0?62:25)*f*spread;
-    const y=7+side*(2+f*23)*spread;
-    const h=side*r, w=r*.95;
-    c.beginPath();
-    c.moveTo(-452,y*.8);
-    c.bezierCurveTo(-336,y,-w-48,y,-w,h*.42);
-    c.bezierCurveTo(-w+40,h*.77,-r*.49,h,0,h);
-    c.bezierCurveTo(r*.49,h,w-40,h*.77,w,h*.42);
-    c.bezierCurveTo(w+48,y,336,y,452,y*.8);
-  }
-  // All instances share the diffuse light and fine structure. Only the
-  // brightest streams need their velocity and curvature updated per frame.
-  function makeDisc() {
-    const sheet=document.createElement('canvas');
-    sheet.width=930;
-    sheet.height=680;
-    const c=sheet.getContext('2d');
-    c.translate(465,340);
-    c.globalCompositeOperation='lighter';
-    c.globalAlpha=.74;
-    c.drawImage(makeHaze(),-465,-342,930,684);
-    c.strokeStyle=gasColour(c);
-    const rand=random(997), streams=[];
-    for (let i=0;i<54;i++) {
-      const t=(i+rand())/54, phase=rand()*1200, power=.2+.8*rand()**2;
-      const width=.45+rand()*1.35, length=24+rand()*170;
-      const y=(t-.5)*34;
-      c.beginPath();
-      c.moveTo(-452,y+5);
-      c.bezierCurveTo(-204,13+y,204,13+y,452,y+5);
-      c.lineWidth=width*1.35;
-      c.globalAlpha=clamp((.18+power)*Math.exp(-Math.abs(y)/6.2));
-      c.stroke();
-      const light=power*(1-smooth(.2,1,t));
-      if (light>.36) streams.push({t,phase,width,length,light});
-      for (const side of [-1,1]) {
-        const a=light*(side<0?1:.6);
-        ribbon(c,t,side,1);
-        c.lineWidth=width+1.5;
-        c.globalAlpha=a*.17;
-        c.stroke();
-        if (light>.36) continue;
-        c.lineWidth=width;
-        c.setLineDash([length,83+length*1.8]);
-        c.lineDashOffset=phase+side*1080/(1+1.4*t);
-        c.globalAlpha=a*.73;
-        c.stroke();
-        c.setLineDash([]);
-      }
-    }
-    return {sheet,streams};
-  }
-
-  class AccretionDisc {
-    constructor(canvas) {
-      this.canvas=canvas;
-      this.ctx=canvas.getContext('2d');
-    }
-    resize(scale,dpr) {
-      discArt ??= makeDisc();
-      this.unit=Math.min(1.25,scale*dpr);
-      this.canvas.width=Math.ceil(930*this.unit);
-      this.canvas.height=Math.ceil(680*this.unit);
-      box(this.canvas,(R-465)*scale,(R-340)*scale,930*scale,680*scale);
-      this.last=undefined;
-    }
-    paint(p) {
-      const c=this.ctx, unit=this.unit;
-      const t=clamp((p-LENS_START)/(1-LENS_START));
-      if (this.last===t) return;
-      this.last=t;
-      c.clearRect(0,0,this.canvas.width,this.canvas.height);
-      if (!t) return;
-      const pull=smooth(0,1,t);
-      const crest=smooth(.26,.84,t)*(1-smooth(.84,1,t));
-      const glow=pull*(.8+.2*crest);
-      const spread=.56+.44*pull+.19*crest;
-      c.save();
-      c.translate(this.canvas.width/2,this.canvas.height/2);
-      c.scale(unit,unit);
-      c.rotate(-.09-.09*pull);
-      c.globalAlpha=clamp(glow*1.2);
-      c.drawImage(discArt.sheet,-465,-340);
-      c.globalCompositeOperation='lighter';
-      c.strokeStyle=gasColour(c);
-      for (const f of discArt.streams) {
-        c.lineWidth=f.width;
-        c.setLineDash([f.length,83+f.length*1.8]);
-        for (const side of [-1,1]) {
-          ribbon(c,f.t,side,spread);
-          c.lineDashOffset=f.phase+side*1080*t/(1+1.4*f.t);
-          c.globalAlpha=f.light*glow*(side<0 ? .86 : .52);
-          c.stroke();
-        }
-      }
-      c.setLineDash([]);
-      // The last light hugs the existing edge. The disc never scales.
-      c.beginPath();
-      c.arc(0,0,R+1.25,0,TAU);
-      for (const [width,a] of [[8,.22],[3,.68]]) {
-        c.lineWidth=width;
-        c.globalAlpha=a*glow;
-        c.stroke();
-      }
-      c.strokeStyle='#fff6e1';
-      c.lineWidth=Math.max(1.25,.55/unit);
-      c.globalAlpha=.96*glow;
-      c.stroke();
-      c.restore();
-    }
-  }
-
   // Each row has a small star, a bright star with diffraction spikes,
   // and a soft exposure streak. Colour the light around a white core.
   const TILE=80, TONES=25;
+  const spectra=[];
   let atlas;
   function makeStarAtlas() {
     const sheet=document.createElement('canvas');
@@ -368,6 +218,7 @@
       const shift=2*i/(TONES-1)-1;
       const colour=shift>0 ? [79,155,255] : [255,114,84];
       const rgb=[232,240,255].map((v,j)=>Math.round(mix(v,colour[j],Math.abs(shift)))).join(',');
+      spectra.push(rgb);
       const tint=a=>'rgba('+rgb+','+a+')';
       const y=(i+.5)*TILE;
       for (const bright of [0,1]) {
@@ -403,6 +254,7 @@
   // Barker's equation parametrizes a parabolic orbit around the sun. Time
   // here is the position of the switch. There is no free-running simulation.
   const GRAVITY_SCALE=5550; // sqrt(mu / 2) in scene units per full slide
+  const deflection=r=>2.6*(R/Math.max(r,R))**3;
   function orbit(dx,dy,arrival,power,rand) {
     const q=16+92*rand()**1.4; // periapsis inside the solar disc
     const sinI=(rand()<.73?1:-1)*(.09+.58*rand());
@@ -412,8 +264,50 @@
     const d=Math.sqrt((Math.sqrt(4*sinI*sinI+cosI*cosI*radius2)-1-sinI*sinI)/(cosI*cosI));
     const angle=Math.atan2(dy,dx)-Math.atan2(2*d,(1-d*d)*cosI);
     const k=GRAVITY_SCALE/(q*Math.sqrt(q));
-    return {q,sinI,cosI,cos:Math.cos(angle),sin:Math.sin(angle),
+    // Register the surviving stars to their original night-sky coordinates.
+    const rest=arrival===1 ? deflection(Math.hypot(dx,dy)) : 0;
+    return {q,sinI,cosI,cos:Math.cos(angle),sin:Math.sin(angle),arrival,rest,
       k,epoch:d+d*d*d/3+k*arrival,power,tint:(rand()-.42)*.41};
+  }
+
+  // Twist only the star's bearing. Its inward distance, the eclipse and
+  // the geometry of the switch are independent of the optical effect.
+  function project(star,p) {
+    const {q,cosI,cos,sin,epoch,k,rest}=star;
+    const d=2*Math.sinh(Math.asinh(1.5*(epoch-k*p))/3);
+    const u=q*(1-d*d)*cosI, v=2*q*d;
+    const r=Math.sqrt(u*u+v*v);
+    const bend=smooth(.57,.98,p)*deflection(r);
+    const angle=p===1 ? 0 : bend-rest;
+    const a=Math.cos(angle), b=Math.sin(angle);
+    const x=cos*u-sin*v, y=sin*u+cos*v;
+    return {x:x*a-y*b,y:x*b+y*a,r,d,bend};
+  }
+
+  function curvedTrail(c,star,head,phase,rate,alpha,tone,unit) {
+    // Sample the path behind the head, never extending it through the sun.
+    // On a reversal the signed exposure immediately follows the other side.
+    const past=Math.min(star.arrival,clamp(phase-Math.sign(rate)*Math.min(.066,.045*Math.abs(rate))));
+    const tail=project(star,past);
+    const dx=(tail.x-head.x)*unit, dy=(tail.y-head.y)*unit;
+    const length=Math.sqrt(dx*dx+dy*dy);
+    if (length<.65) return;
+    const mid=project(star,(phase+past)/2);
+    const rgb=spectra[tone];
+    const light=stops(c.createLinearGradient(0,0,dx,dy),[
+      [0,'rgba('+rgb+',.98)'],[.38,'rgba('+rgb+',.6)'],[1,'rgba('+rgb+',0)']]);
+    c.beginPath();
+    c.moveTo(0,0);
+    c.quadraticCurveTo(2*(mid.x-head.x)*unit-dx/2,2*(mid.y-head.y)*unit-dy/2,dx,dy);
+    c.strokeStyle=light;
+    const intensity=alpha*smooth(.65,4,length);
+    const width=Math.max(.83,unit*(.7+1.75*star.power));
+    c.lineWidth=width*3.4;
+    c.globalAlpha=intensity*.19;
+    c.stroke();
+    c.lineWidth=width;
+    c.globalAlpha=intensity;
+    c.stroke();
   }
 
   class StarField {
@@ -489,31 +383,19 @@
       this.p=p;
       this.last=now;
       const c=this.ctx, unit=this.unit, phase=reduced?1:p;
-      const z=clamp((phase-LENS_START)/(1-LENS_START));
-      const twist=1.85*z*z*(3-2*z);
-      const spin=1.85*6*z*(1-z)/(1-LENS_START);
       c.clearRect(0,0,this.canvas.width,this.canvas.height);
       if (!p) return;
       atlas ??= makeStarAtlas();
       c.save();
       c.globalCompositeOperation='lighter';
       for (const star of this.paths) {
-        const {q,cos,sin,cosI,sinI,k,epoch,power,glint}=star;
-        const time=epoch-k*phase;
-        if (time<=0) {
+        const {q,cos,sin,cosI,sinI,k,power,glint}=star;
+        if (phase>star.arrival) {
           if (glint) glint.style.visibility='hidden';
           continue;
         }
-        const d=2*Math.sinh(Math.asinh(1.5*time)/3);
-        const u=q*(1-d*d)*cosI, v=2*q*d;
-        // Preserve radial travel and bend the sky increasingly close to the
-        // silhouette. Apply the same deflection to each core, glint and tail.
-        const r=Math.sqrt(u*u+v*v);
-        const falloff=(R/Math.max(R,r))**3;
-        const bend=twist*falloff;
-        const ca=Math.cos(bend), sa=Math.sin(bend);
-        const bx=cos*ca-sin*sa, by=sin*ca+cos*sa;
-        const x=bx*u-by*v, y=by*u+bx*v;
+        const head=project(star,phase);
+        const {x,y,r,d,bend}=head;
         const sx=this.cx+x, sy=this.cy+y;
         const edge=Math.min(sx,sy,this.w-sx,this.h-sy);
         const visible=edge>=-30 && r>SUN_R-6;
@@ -530,55 +412,42 @@
         // line of sight. Positive z approaches the viewer (blue). The colour
         // shift is exaggerated so it remains legible at toolbar sizes.
         const a=2*q*k/(1+d*d);
-        const du=a*d*cosI, dv=-a;
-        const omega=spin*falloff-(r>R ? 3*bend*(u*du+v*dv)/(r*r) : 0);
-        const vx=bx*du-by*dv-omega*y, vy=by*du+bx*dv+omega*x;
         const vz=a*d*sinI;
         const shift=Math.tanh(.0017*vz*this.rate);
-        const row=TILE*Math.round((TONES-1)*clamp(.5+.5*(star.tint+shift)));
-        const speed2D=Math.sqrt(vx*vx+vy*vy);
-        const len=Math.min(68,speed2D*Math.abs(this.rate)*.038);
+        const tone=Math.round((TONES-1)*clamp(.5+.5*(star.tint+shift)));
+        const row=TILE*tone;
         const px=sx*unit, py=sy*unit;
-        const shear=smooth(.035,1.55,bend);
-        if (len*unit>1) {
-          const f=Math.sign(this.rate)*unit/speed2D;
-          const width=Math.max(1.7/unit,3+6*power);
-          c.setTransform(vx*f,vy*f,-vy*f,vx*f,px,py);
-          c.globalAlpha=alpha*.78*smooth(1,5,len*unit)*(1-shear);
-          c.drawImage(atlas,2*TILE,row,TILE,TILE,-len,-width/2,len,width);
-        }
-        if (shear>.015) {
-          // Faint counter-image on the opposite limb, with a longer arc for
-          // the brighter stars nearest alignment.
-          const arc=Math.atan2(-y,-x), span=shear*(.04+.22*power);
-          c.setTransform(unit,0,0,unit,this.cx*unit,this.cy*unit);
-          c.strokeStyle=star.tint>0?'#bbdcff':'#ffe8bf';
-          c.globalAlpha=alpha*shear*.57;
-          c.lineWidth=Math.max(.85/unit,1.2+power);
-          c.beginPath();
-          c.arc(0,0,R+5+24*shear,arc-span,arc+span);
-          c.stroke();
-          // Long exposures follow the curve of the ray at the limb.
-          const sweep=shear*Math.min(.56,Math.abs(this.rate)*.33);
-          if (sweep*r*unit>.6 && alpha>.32) {
-            const head=Math.atan2(y,x);
-            c.strokeStyle=shift+star.tint>0?'#bcdeff':'#ffd2ab';
-            c.globalAlpha=alpha*shear*.41;
-            for (let j=1;j<=3;j++) {
-              c.beginPath();
-              c.arc(0,0,r,head-Math.sign(this.rate)*sweep*j/3,head,this.rate<0);
-              c.stroke();
-              c.globalAlpha*=.6;
-            }
+        if (this.rate && (bend>.025 || star.rest>.025)) {
+          c.setTransform(1,0,0,1,px,py);
+          curvedTrail(c,star,head,phase,this.rate,alpha,tone,unit);
+        } else if (this.rate) {
+          const du=a*d*cosI, dv=-a;
+          const vx=cos*du-sin*dv, vy=sin*du+cos*dv;
+          const speed2D=Math.sqrt(vx*vx+vy*vy);
+          const len=Math.min(68,speed2D*Math.abs(this.rate)*.038);
+          if (len*unit>1) {
+            const f=Math.sign(this.rate)*unit/speed2D;
+            const width=Math.max(1.7/unit,3+6*power);
+            c.setTransform(vx*f,vy*f,-vy*f,vx*f,px,py);
+            c.globalAlpha=alpha*.78*smooth(1,5,len*unit);
+            c.drawImage(atlas,2*TILE,row,TILE,TILE,-len,-width/2,len,width);
           }
-          const stretch=1+3.5*shear, squeeze=1-.54*shear;
-          const nx=x/r, ny=y/r, cross=nx*ny*(squeeze-stretch);
-          c.setTransform(nx*nx*squeeze+ny*ny*stretch,cross,cross,ny*ny*squeeze+nx*nx*stretch,px,py);
-        } else c.setTransform(1,0,0,1,px,py);
+        }
+        // Stretch only the moving star image tangentially to the limb.
+        // The same pinpoints return when the exposure comes to rest.
+        const shear=smooth(.04,1.65,bend)*smooth(0,.85,Math.abs(this.rate));
         c.globalAlpha=alpha;
         const bright=power>.74;
         const size=Math.max(bright?11:6,(bright?49:24)*power*unit);
-        c.drawImage(atlas,bright?TILE:0,row,TILE,TILE,-size/2,-size/2,size,size);
+        if (!shear) {
+          c.setTransform(1,0,0,1,0,0);
+          c.drawImage(atlas,bright?TILE:0,row,TILE,TILE,px-size/2,py-size/2,size,size);
+        } else {
+          const stretch=1+3.1*shear, squeeze=1-.51*shear;
+          const nx=x/r, ny=y/r, cross=nx*ny*(squeeze-stretch);
+          c.setTransform(nx*nx*squeeze+ny*ny*stretch,cross,cross,ny*ny*squeeze+nx*nx*stretch,px,py);
+          c.drawImage(atlas,bright?TILE:0,row,TILE,TILE,-size/2,-size/2,size,size);
+        }
       }
       c.restore();
     }
@@ -675,7 +544,6 @@
           #ffebcc21 54%,#ffe7cf0d 62%,#ffedd700 87%);
       }
       .face { will-change:transform; inset:0; width:100%; height:100%; border-radius:inherit }
-      .umbra { inset:0; border-radius:inherit; background:#010106 }
       .rim {
         inset:0; border-radius:inherit;
         box-shadow:inset 0 0 .2em .07em #fffdebc9,inset 0 0 1.09em .26em #ffecce61;
@@ -711,9 +579,7 @@
         <div class="glory"></div>
         <div class="moon" aria-hidden="true">
           <div class="shadow"></div>
-          <canvas class="disc"></canvas>
-          <canvas class="face"></canvas><div class="umbra"></div>
-          <div class="rim"></div><div class="flare"></div>
+          <canvas class="face"></canvas><div class="rim"></div><div class="flare"></div>
         </div>
         <button type="button" role="switch"></button>
       </div>
@@ -728,7 +594,7 @@
   const skyOwner=new WeakMap();
   class EclipseToggle extends HTMLElement {
     static observedAttributes=['dark','disabled','label','scene','sync','sky'];
-    #el={}; #moon; #stars; #disc; #resize; #motion;
+    #el={}; #moon; #stars; #resize; #motion;
     #ready=false; #scale=0; #position=0; #drag=null; #run=null;
     #frame=0; #last=0; #consumeClick=false; #demoTimer=0; #demoing=false;
     #velocity=0; #dirty=false; #layoutKey=''; #fromSync=false;
@@ -741,7 +607,6 @@
       const b=this.#el.button=root.querySelector('button');
       this.#moon=new Moon(this.#el.face);
       this.#stars=new StarField(this.#el.stars);
-      this.#disc=new AccretionDisc(this.#el.disc);
       this.#motion=matchMedia('(prefers-reduced-motion: reduce)');
       this.#resize=new ResizeObserver(entries=>{
         const {width,height}=entries[0].contentRect;
@@ -887,7 +752,6 @@
       box(el.glory,(SUN-R*2.1)*s,(Y-R*2.1)*s,4.2*R*s,4.2*R*s);
       this.#moon.resize(2*R*s*dpr);
       this.#stars.resize(fieldW,fieldH,SUN-fieldX/s,Y-fieldY/s,s,dpr,scene);
-      this.#disc.resize(s,dpr);
       this.#paint();
     }
 
@@ -902,8 +766,6 @@
       if (!this.#run?.animation) el.moon.style.transform=this.#translate(p);
       this.#moon.paint(p,night,dusk);
       this.#stars.paint(p,this.#motion.matches);
-      this.#disc.paint(this.#motion.matches ? +this.dark : p);
-      opacity(el.umbra,.88*smooth(.75,.985,p));
       opacity(el.day,1-night);
       opacity(el.dusk,.57*dusk);
       opacity(el.stars,smooth(.07,.37,p));
@@ -914,8 +776,8 @@
       opacity(el.sun,1-smooth(.97,1,covered));
       opacity(el.bloom,(1-covered)*(.47+.52*dusk));
       opacity(el.noon,1-smooth(.12,.94,p));
-      opacity(el.glory,.27*eclipse);
-      opacity(el.rim,.39*eclipse);
+      opacity(el.glory,.65*eclipse);
+      opacity(el.rim,.7*eclipse);
       opacity(el.flare,.86*smooth(.6,.936,covered)*(1-smooth(.936,1,covered)));
       if (this.#sync && this.hasAttribute('sky')) {
         const owner=skyOwner.get(this.ownerDocument);
@@ -987,7 +849,7 @@
       const from=this.#position, distance=+this.dark-from;
       if (this.#drag) { this.#consumeClick=this.#drag.active; this.#drag=null; }
       if (distance!==0) {
-        const full=(this.#scene?980:580)*(this.dark?1:.88);
+        const full=(this.#scene?810:500)*(this.dark?1:.88);
         const duration=Math.max(115,full*Math.sqrt(Math.abs(distance)));
         // Both control points stay in [0,1]. The slope at release can
         // match the finger, while the arrival speed is always zero.
