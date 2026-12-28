@@ -64,11 +64,11 @@ Reduced motion skips the slide and keeps the stars still. For a one-time demo, u
 
 ## Motion and light
 
-One star field supplies the moving lights and the night sky. The moon's position controls time along tilted parabolic paths. Stars accelerate near the sun, and the discs hide stars that pass behind them. When you pause, the trails fade without moving the stars.
+One star field supplies the moving lights and the night sky. The moon's position controls how far the stars travel towards the centre of the sun. They accelerate as they approach, and the discs hide stars that pass behind them.
 
 The glow shifts towards blue for motion towards the viewer and red for motion away. The effect is exaggerated for small screens. The moon and sun's overlap controls the eclipse lighting.
 
-As the eclipse closes, nearby stars sweep around the sun. Their trails follow the same curves in reverse as it opens. The warp affects only moving starlight. The moon keeps its original size and texture, and the trails fade away when you stop.
+The trails follow the same paths as the stars. They bend gradually near the sun, with the curves mirrored on opposite sides. Reverse the drag to retrace the paths or pause to let the trails fade in place. The warp affects only moving starlight.
 
 ## Examples and testing
 

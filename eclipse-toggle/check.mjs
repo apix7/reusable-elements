@@ -94,40 +94,66 @@ async function checkStarlight(page) {
 }
 
 async function checkWarp(page) {
-  // Inspect only genuinely curved trails on the star canvas. Their tails
-  // should switch sides when crossing the same moon position in reverse.
-  const turns=await page.evaluate(async()=>{
+  // Follow all the bright stars and sample every visible trail. A decreasing
+  // radius alone would miss a star swinging from one side to the other.
+  const report=await page.evaluate(async()=>{
     const el=document.querySelector('eclipse-toggle');
     const canvas=part('.stars canvas'), c=canvas.getContext('2d');
     const [x,y,w,h]=rect('.stars'), [sx,sy,sw,sh]=rect('.sun');
     const cx=(sx+sw/2-x)*canvas.width/w, cy=(sy+sh/2-y)*canvas.height/h;
     const frame=()=>new Promise(done=>requestAnimationFrame(done));
-    const curve=c.quadraticCurveTo, turns=[];
-    let winding;
+    const curve=c.quadraticCurveTo;
+    let direction,stat;
+    const results=[];
     c.quadraticCurveTo=function(ax,ay,bx,by) {
-      if(Math.abs(ax*by-ay*bx)>2*Math.hypot(bx,by)) {
-        const m=this.getTransform();
-        winding+=Math.sign((m.e-cx)*by-(m.f-cy)*bx);
+      const m=this.getTransform(), rx=m.e-cx, ry=m.f-cy;
+      const length=Math.hypot(bx,by);
+      if(length>1) {
+        const alignment=direction*(rx*bx+ry*by)/(Math.hypot(rx,ry)*length);
+        stat.minAlignment=Math.min(stat.minAlignment,alignment);
+        stat.trails++;
+        if(Math.abs(ax*by-ay*bx)>.5*length) stat.curved++;
       }
       return curve.call(this,ax,ay,bx,by);
     };
     try {
-      for(const dark of [true,false]) {
-        el.dark=dark;
+      for(direction of [1,-1]) {
+        stat={trails:0,curved:0,minAlignment:1,sideways:0,tracked:0};
+        el.dark=direction===1;
         const anim=part('.moon').getAnimations()[0];
         anim.pause();
-        anim.currentTime=anim.effect.getTiming().duration*(dark ? .75 : .25);
-        winding=0;
-        await frame();
-        turns.push(winding);
+        const last=new Map();
+        for(let i=1;i<=24;i++) {
+          anim.currentTime=anim.effect.getTiming().duration*i/25;
+          await frame();
+          for(const glint of part('.glints').children) {
+            if(glint.style.visibility!=='visible') continue;
+            const m=new DOMMatrix(glint.style.transform);
+            const dx=m.e*canvas.width/w-cx,dy=m.f*canvas.height/h-cy;
+            if(last.has(glint)) {
+              const [px,py]=last.get(glint);
+              if(direction*(Math.abs(dx)-Math.abs(px))>.05 ||
+                 direction*(Math.abs(dy)-Math.abs(py))>.05 ||
+                 dx*px<-.05 || dy*py<-.05) stat.sideways++;
+              stat.tracked++;
+            }
+            last.set(glint,[dx,dy]);
+          }
+        }
+        results.push(stat);
         anim.finish();
         await frame();
       }
     } finally { delete c.quadraticCurveTo; }
-    return turns;
+    return results;
   });
-  assert.ok(turns[0]<0 && turns[1]>0,'Expected reversing star trails, got '+turns);
-  console.log('PASS curved star trails in both directions');
+  for(const motion of report) {
+    assert.ok(motion.tracked && motion.trails && motion.curved,'Expected visible stars and curved trails');
+    assert.equal(motion.sideways,0,'Stars moved away from the common centre along one axis');
+    assert.ok(motion.minAlignment>.8,'A trail swept sideways instead of pointing towards the centre');
+  }
+  reports.push({starFlow:report});
+  console.log('PASS centred star motion and curved trails in both directions',report);
 }
 
 async function scrubStars(page,layout) {
