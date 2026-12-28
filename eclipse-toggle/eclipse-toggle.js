@@ -192,146 +192,204 @@
     }
   }
 
-  // Keep the sky fixed in the scene. The same seed is used on resize.
-  // Only the strongest points have a separate, slowly twinkling halo.
-  function drawStars(layer, width, height, scale, dpr, scene) {
-    const canvas=layer.querySelector('canvas');
-    const c=canvas.getContext('2d');
-    const pixel=Math.min(dpr,2400/width,1800/height);
-    canvas.width=Math.max(1,Math.round(width*pixel));
-    canvas.height=Math.max(1,Math.round(height*pixel));
-    c.scale(canvas.width/width,canvas.height/height);
-    const rand=random(9098);
-    const fieldW=width/scale, fieldH=height/scale;
-    const centerX=width*.5, centerY=height*.5;
-    const flashes=layer.querySelector('.glints');
-    flashes.replaceChildren();
-    const lights=[
-      [343,-265,1.08],[-557,390,.96],[305,-421,.98],[-396,295,.9],
-      [621,-435,.76],[-333,-402,.68],[665,155,.83],[-645,243,.8],
-      [423,316,.79],[-443,-287,.68],[205,342,.62],[-143,-431,.56]
-    ];
-    function dot(dx,dy,power,glint) {
-      const x=centerX+dx*scale, y=centerY+dy*scale;
-      const edge=Math.min(x,width-x,y,height-y);
-      if (edge<0) return;
-      const fade=scene ? 1 : smooth(0,230*scale,edge)*(1-smooth(.68,1,
-        Math.hypot(dx/(fieldW/2),dy/(fieldH/2))));
-      const light=power*fade;
-      const tint=rand()>.74?'255,217,177':'190,217,255';
-      const r=Math.max(.45/pixel,scale*(.58+power*1.46));
-      const halo=Math.max(2.5/pixel,(glint?34:9)*power*scale);
-      c.globalAlpha=clamp(light);
-      if (glint || power>.28) {
-        radial(c,x,y,halo,[[0,'rgba('+tint+',.62)'],[.16,'rgba('+tint+',.18)'],
-          [.45,'rgba('+tint+',.045)'],[1,'rgba('+tint+',0)']]);
-      }
-      radial(c,x,y,r*1.86,[[0,'#fff'],[.29,'rgba('+tint+',.98)'],[1,'rgba('+tint+',0)']]);
-      if (glint && power>.86 && fade>.6) {
-        const star=document.createElement('i');
-        const reach=Math.max(3,scale*(12+12*power));
-        box(star,x-reach,y-reach,reach*2,reach*2);
-        star.style.animationDuration=(2.4+rand()*3.6)+'s';
-        star.style.animationDelay=(-rand()*6)+'s';
-        flashes.appendChild(star);
-      }
-    }
-    for (const pos of lights) dot(...pos,true);
-    const count=Math.min(1300,Math.round(fieldW*fieldH/7200*Math.min(1,scale*2)));
-    for (let i=0; i<count; i++) {
-      const x=(rand()-.5)*fieldW, y=(rand()-.5)*fieldH;
-      const bright=scene && (Math.abs(y)>543 || Math.abs(x)>727) && rand()<.038;
-      dot(x,y,bright ? .67+rand()*.2 : .13+.39*rand()**3,bright);
-    }
+  // The circular segments on either side of the shared chord give the
+  // fraction of the solar disc hidden by the moon. Handle contact explicitly.
+  function obscuration(p) {
+    const d=(1-p)*TRAVEL;
+    if (d>=R+SUN_R) return 0;
+    if (d<=R-SUN_R) return 1;
+    const a=(d*d+SUN_R*SUN_R-R*R)/(2*d);
+    const area=SUN_R*SUN_R*Math.acos(Math.max(-1,Math.min(1,a/SUN_R)))+R*R*Math.acos(clamp((d-a)/R))
+      -d*Math.sqrt(Math.max(0,SUN_R*SUN_R-a*a));
+    return clamp(area/(Math.PI*SUN_R*SUN_R));
   }
 
-  // A small atlas of tapered, luminous strokes. The tail is transparent
-  // and the bright head follows the tangent of its own curved trajectory.
+  // Each row has a small star, a bright star with diffraction spikes,
+  // and a soft exposure streak. Colour the light around a white core.
+  const TILE=80, TONES=25;
   let atlas;
-  function makeBrushes() {
+  function makeStarAtlas() {
     const sheet=document.createElement('canvas');
-    const palette=[[255,222,150],[255,147,64],[243,78,111],[182,124,250],[139,179,255]];
-    sheet.width=80;
-    sheet.height=32*16;
+    sheet.width=3*TILE;
+    sheet.height=TONES*TILE;
     const c=sheet.getContext('2d');
-    for (let i=0; i<32; i++) {
-      const t=i*4/31, k=Math.min(3,t|0);
-      const color=palette[k].map((v,j)=>Math.round(mix(v,palette[k+1][j],t-k))).join(',');
-      const y=i*16+8;
-      const grad=stops(c.createLinearGradient(0,0,80,0),[
-        [0,'rgba('+color+',0)'],[.67,'rgba('+color+',.72)'],[.91,'rgb('+color+')'],[1,'rgba('+color+',.1)']
-      ]);
-      c.fillStyle=grad;
+    for (let i=0;i<TONES;i++) {
+      const shift=2*i/(TONES-1)-1;
+      const colour=shift>0 ? [79,155,255] : [255,114,84];
+      const rgb=[232,240,255].map((v,j)=>Math.round(mix(v,colour[j],Math.abs(shift)))).join(',');
+      const tint=a=>'rgba('+rgb+','+a+')';
+      const y=(i+.5)*TILE;
+      for (const bright of [0,1]) {
+        const x=(bright+.5)*TILE;
+        radial(c,x,y,39,[[0,tint(.96)],[.11,tint(.53)],[.31,tint(.19)],
+          [.56,tint(.064)],[1,tint(0)]]);
+        if (bright) {
+          c.save();
+          c.translate(x,y);
+          const ray=stops(c.createLinearGradient(-38,0,38,0),[
+            [0,tint(0)],[.4,tint(.8)],[.5,'#fff'],[.6,tint(.8)],[1,tint(0)]]);
+          c.fillStyle=ray;
+          for (let j=0;j<2;j++) {
+            c.fillRect(-38,-.82,76,1.64);
+            c.rotate(Math.PI/2);
+          }
+          c.restore();
+        }
+        radial(c,x,y,bright?6.5:10,[[0,'#fff'],[.26,'#fff'],[.54,tint(.92)],[1,tint(0)]]);
+      }
+      c.fillStyle=stops(c.createLinearGradient(161,0,239,0),[
+        [0,tint(0)],[.68,tint(.4)],[1,tint(.95)]]);
       c.beginPath();
-      c.moveTo(0,y);
-      c.lineTo(73,y-2);
-      c.quadraticCurveTo(84,y,73,y+2);
+      c.moveTo(161,y);
+      c.lineTo(239,y-12);
+      c.lineTo(239,y+12);
       c.fill();
-      c.globalAlpha=.17;
-      c.fillRect(2,y-4,76,8);
-      c.globalAlpha=.55;
-      c.fillStyle='#fff4d9';
-      c.fillRect(64,y-.6,12,1.2);
-      c.globalAlpha=1;
     }
     return sheet;
   }
 
-  class Streamers {
-    constructor(canvas) {
-      this.canvas=canvas;
-      this.ctx=canvas.getContext('2d');
-      const rand=random(236);
-      const contact=1-(R+SUN_R)/TRAVEL;
-      this.paths=Array.from({length:920},()=>{
-        const angle=rand()*TAU;
-        const jet=.5+.5*Math.cos(angle*4+.4);
-        return {
-          angle,start:contact*(.25+.75*rand()),end:1-.14*rand()**2,
-          range:140+(170+jet*150)*rand()**.88,
-          curl:.52+rand()*.63,weight:.46+rand()*.54,tint:rand()*.18
-        };
-      });
+  // A single catalogue supplies both the moving points and the night sky.
+  // Barker's equation parametrizes a parabolic orbit around the sun. Time
+  // here is the position of the switch. There is no free-running simulation.
+  const GRAVITY_SCALE=5550; // sqrt(mu / 2) in scene units per full slide
+  function orbit(dx,dy,arrival,power,rand) {
+    const q=16+92*rand()**1.4; // periapsis inside the solar disc
+    const sinI=(rand()<.73?1:-1)*(.09+.58*rand());
+    const cosI=Math.sqrt(1-sinI*sinI);
+    // Choose the orbital orientation from the desired projected position.
+    const radius2=(dx*dx+dy*dy)/(q*q);
+    const d=Math.sqrt((Math.sqrt(4*sinI*sinI+cosI*cosI*radius2)-1-sinI*sinI)/(cosI*cosI));
+    const angle=Math.atan2(dy,dx)-Math.atan2(2*d,(1-d*d)*cosI);
+    const k=GRAVITY_SCALE/(q*Math.sqrt(q));
+    return {q,sinI,cosI,cos:Math.cos(angle),sin:Math.sin(angle),
+      k,epoch:d+d*d*d/3+k*arrival,power,tint:(rand()-.42)*.41};
+  }
+
+  class StarField {
+    constructor(layer) {
+      this.canvas=layer.querySelector('canvas');
+      this.ctx=this.canvas.getContext('2d');
+      this.glints=layer.querySelector('.glints');
     }
 
-    resize(scale,dpr) {
-      const side=Math.ceil(1440*scale);
-      const n=Math.min(900,Math.round(side*dpr));
-      this.canvas.width=this.canvas.height=Math.max(1,n);
-      this.progress=0;
-      this.unit=n/1440;
-      this.count=Math.min(this.paths.length,Math.round(160+850*this.unit));
-      box(this.canvas,SUN*scale-side/2,Y*scale-side/2,side,side);
+    resize(width,height,cx,cy,scale,dpr,scene) {
+      const pixel=Math.min(dpr,1650/width,1320/height);
+      this.canvas.width=Math.max(1,Math.round(width*pixel));
+      this.canvas.height=Math.max(1,Math.round(height*pixel));
+      this.w=width/scale;
+      this.h=height/scale;
+      this.cx=cx;
+      this.cy=cy;
+      this.unit=this.canvas.width/this.w;
+      this.scale=scale;
+      this.scene=scene;
+      this.p=undefined;
+      this.rate=0;
+      this.paths=[];
+      this.glints.replaceChildren();
+      const rand=random(9098);
+      const add=(x,y,arrival,power)=>{
+        const star=orbit(x,y,arrival,power,rand);
+        if (power>.93) {
+          const glint=document.createElement('i');
+          const reach=Math.max(3,scale*17*power);
+          box(glint,-reach,-reach,reach*2,reach*2);
+          glint.style.animationDuration=(2.4+rand()*3.6)+'s';
+          glint.style.animationDelay=(-rand()*6)+'s';
+          this.glints.appendChild(glint);
+          star.glint=glint;
+        }
+        this.paths.push(star);
+      };
+      // A few identifiable lights are kept in the same constellation at
+      // totality. Their earlier positions follow the same orbits as the rest.
+      const lights=[
+        [343,-265,1.08],[-557,390,.96],[305,-421,.98],[-396,295,.9],
+        [621,-435,.76],[-333,-402,.68],[665,155,.83],[-645,243,.8],
+        [423,316,.79],[-443,-287,.68],[205,342,.62],[-143,-431,.56]
+      ];
+      for (const [x,y,power] of lights) add(x+this.w/2-cx,y+this.h/2-cy,1,power);
+      // Spread arrivals across the drag. Paths terminate behind the sun,
+      // so a star cannot turn around and shoot back out during totality.
+      const near=Math.round(48+230*Math.min(1,this.unit*1.35));
+      for (let i=0;i<near;i++) {
+        const angle=TAU*rand(), radius=SUN_R-8;
+        add(radius*Math.cos(angle),radius*Math.sin(angle),1-.83*rand()**1.7,.32+.67*rand()**2);
+      }
+      const count=Math.min(1000,Math.round(this.w*this.h/6300*Math.min(1,scale*2)));
+      for (let i=0;i<count;i++) {
+        const x=rand()*this.w-cx, y=rand()*this.h-cy;
+        const railX=Math.min(0,Math.max(-TRAVEL,x));
+        if (Math.hypot(x-railX,y)<H/2+9) continue;
+        add(x,y,1,.19+.62*rand()**3);
+      }
     }
 
-    paint(p) {
-      // Travel along each spiral is a function of the moon's position.
-      // Holding, reversing or releasing a drag never starts a second clock.
-      if (p===this.progress) return;
-      const c=this.ctx, unit=this.unit;
+    paint(p,reduced) {
+      const now=performance.now();
+      const dt=Math.max(8,Math.min(100,now-this.last || 16));
+      const delta=p-(this.p ?? p);
+      // Only the colour and exposure respond to the speed of the hand.
+      // The star centres stay on the same trajectory even on a reversal.
+      const speed=Math.sign(delta)*Math.min(2.6,Math.abs(delta)*1000/dt);
+      if (speed*this.rate<0) this.rate=0;
+      this.rate=mix(this.rate,speed,1-Math.exp(-dt/25));
+      if (reduced || p===0 || p===1 || Math.abs(this.rate)<.01) this.rate=0;
+      this.p=p;
+      this.last=now;
+      const c=this.ctx, unit=this.unit, phase=reduced?1:p;
       c.clearRect(0,0,this.canvas.width,this.canvas.height);
-      this.progress=p;
-      if (p===0 || p===1) return;
-      atlas ??= makeBrushes();
+      if (!p) return;
+      atlas ??= makeStarAtlas();
       c.save();
       c.globalCompositeOperation='lighter';
-      for (let i=0;i<this.count;i++) {
-        const path=this.paths[i];
-        const u=(p-path.start)/(path.end-path.start);
-        if (u<=0 || u>=1) continue;
-        const r=SUN_R+path.range*(1-u);
-        const angle=path.angle-path.curl*(1-u)*(.85+.4*u);
-        const dx=Math.cos(angle),dy=Math.sin(angle);
-        // Differentiate the spiral so each bright tip leads towards the sun.
-        const dr=-path.range, tangent=r*path.curl*(.45+.8*u);
-        const v=Math.sqrt(dr*dr+tangent*tangent);
-        const a=(dx*dr-dy*tangent)/v, b=(dy*dr+dx*tangent)/v;
-        const len=(6+v*.083)*path.weight;
-        const width=(2+2*path.weight)*Math.max(1,.37/unit);
-        const row=Math.floor(31*clamp((1-u)*1.12+path.tint-.14));
-        c.globalAlpha=path.weight*smooth(0,.16,u)*(1-smooth(.78,1,u));
-        c.setTransform(unit*a,unit*b,-unit*b,unit*a,(720+r*dx)*unit,(720+r*dy)*unit);
-        c.drawImage(atlas,0,row*16,80,16,-len,-width*1.75,len,width*3.5);
+      for (const star of this.paths) {
+        const {q,cos,sin,cosI,sinI,k,epoch,power,glint}=star;
+        const time=epoch-k*phase;
+        if (time<=0) {
+          if (glint) glint.style.visibility='hidden';
+          continue;
+        }
+        const d=2*Math.sinh(Math.asinh(1.5*time)/3);
+        const u=q*(1-d*d)*cosI, v=2*q*d;
+        const x=cos*u-sin*v, y=sin*u+cos*v;
+        const sx=this.cx+x, sy=this.cy+y;
+        const edge=Math.min(sx,sy,this.w-sx,this.h-sy);
+        const r=Math.sqrt(u*u+v*v);
+        const visible=edge>=-30 && r>SUN_R-6;
+        const fade=this.scene?1:smooth(0,215,edge);
+        const alpha=clamp(power*fade*smooth(SUN_R-6,SUN_R+16,r));
+        if (glint) {
+          glint.style.visibility=visible?'visible':'hidden';
+          glint.style.setProperty('--light',alpha);
+          glint.style.transform='translate3d('+sx*this.scale+'px,'+sy*this.scale+'px,0)';
+        }
+        if (!visible || !alpha) continue;
+
+        // Project the orbit's velocity into the sky plane and along the
+        // line of sight. Positive z approaches the viewer (blue). The colour
+        // shift is exaggerated so it remains legible at toolbar sizes.
+        const a=2*q*k/(1+d*d);
+        const du=a*d*cosI, dv=-a;
+        const vx=cos*du-sin*dv, vy=sin*du+cos*dv;
+        const vz=a*d*sinI;
+        const shift=Math.tanh(.0017*vz*this.rate);
+        const row=TILE*Math.round((TONES-1)*clamp(.5+.5*(star.tint+shift)));
+        const speed2D=Math.sqrt(vx*vx+vy*vy);
+        const len=Math.min(68,speed2D*Math.abs(this.rate)*.038);
+        const px=sx*unit, py=sy*unit;
+        if (len*unit>1) {
+          const f=Math.sign(this.rate)*unit/speed2D;
+          const width=Math.max(1.7/unit,3+6*power);
+          c.setTransform(vx*f,vy*f,-vy*f,vx*f,px,py);
+          c.globalAlpha=alpha*.78*smooth(1,5,len*unit);
+          c.drawImage(atlas,2*TILE,row,TILE,TILE,-len,-width/2,len,width);
+        }
+        c.setTransform(1,0,0,1,0,0);
+        c.globalAlpha=alpha;
+        const bright=power>.74;
+        const size=Math.max(bright?11:6,(bright?49:24)*power*unit);
+        c.drawImage(atlas,bright?TILE:0,row,TILE,TILE,px-size/2,py-size/2,size,size);
       }
       c.restore();
     }
@@ -377,8 +435,8 @@
         background:linear-gradient(90deg,transparent,#deedff9c,transparent)
       }
       .glints i::after { transform:rotate(90deg) }
-      @keyframes shimmer { from { opacity:.15 } to { opacity:.88 } }
-      @media (prefers-reduced-motion:reduce) { .glints i { animation:none; opacity:.4 } }
+      @keyframes shimmer { from { opacity:calc(.15 * var(--light)) } to { opacity:calc(.88 * var(--light)) } }
+      @media (prefers-reduced-motion:reduce) { .glints i { animation:none; opacity:calc(.4 * var(--light)) } }
       .rail { border-radius:9999px }
       .bed, .light-floor, .night-floor, .twilight-floor { inset:0; border-radius:inherit }
       .night-floor {
@@ -423,7 +481,6 @@
         background:radial-gradient(closest-side at 51% 53%,#21160654 56%,#38211540 66%,#61442c14 81%,transparent);
       }
       .glory {
-        inset:-55%;
         background:radial-gradient(closest-side,
           #fffdee00 40%,#ffffe8 47.53%,#fffcedae 48.2%,#ffe9bf46 50%,
           #ffebcc21 54%,#ffe7cf0d 62%,#ffedd700 87%);
@@ -454,16 +511,16 @@
     </style>
     <div class="world">
       <div class="day"></div><div class="dusk"></div>
-      <div class="stars" aria-hidden="true"><canvas></canvas><div class="glints"></div></div>
       <div class="rail">
         <div class="bed">
           <div class="night-floor"></div><div class="light-floor"></div><div class="twilight-floor"></div>
         </div>
         <div class="bloom"></div>
+        <div class="stars" aria-hidden="true"><canvas></canvas><div class="glints"></div></div>
         <div class="sun"><div class="noon"></div></div>
-        <canvas class="dust" aria-hidden="true"></canvas>
+        <div class="glory"></div>
         <div class="moon" aria-hidden="true">
-          <div class="shadow"></div><div class="glory"></div>
+          <div class="shadow"></div>
           <canvas class="face"></canvas><div class="rim"></div><div class="flare"></div>
         </div>
         <button type="button" role="switch"></button>
@@ -479,7 +536,7 @@
   const skyOwner=new WeakMap();
   class EclipseToggle extends HTMLElement {
     static observedAttributes=['dark','disabled','label','scene','sync','sky'];
-    #el={}; #moon; #dust; #resize; #motion;
+    #el={}; #moon; #stars; #resize; #motion;
     #ready=false; #scale=0; #position=0; #drag=null; #run=null;
     #frame=0; #last=0; #consumeClick=false; #demoTimer=0; #demoing=false;
     #velocity=0; #dirty=false; #layoutKey=''; #fromSync=false;
@@ -491,7 +548,7 @@
       for (const node of root.querySelectorAll('[class]')) this.#el[node.className]=node;
       const b=this.#el.button=root.querySelector('button');
       this.#moon=new Moon(this.#el.face);
-      this.#dust=new Streamers(this.#el.dust);
+      this.#stars=new StarField(this.#el.stars);
       this.#motion=matchMedia('(prefers-reduced-motion: reduce)');
       this.#resize=new ResizeObserver(entries=>{
         const {width,height}=entries[0].contentRect;
@@ -625,7 +682,8 @@
       const y=scene?(height-1080*s)/2+318*s:(height-H*s)/2;
       this.#scale=s;
       const fieldW=scene?width:1920*s, fieldH=scene?height:1560*s;
-      box(el.stars,(width-fieldW)/2,(height-fieldH)/2,fieldW,fieldH);
+      const fieldX=(width-fieldW)/2-x, fieldY=(height-fieldH)/2-y;
+      box(el.stars,fieldX,fieldY,fieldW,fieldH);
       el.world.style.overflowClipMargin=scene?'0px':Math.ceil(615*s)+'px';
       box(el.rail,x,y,W*s,H*s);
       el.rail.style.fontSize=W*s/100+'px';
@@ -633,36 +691,36 @@
       box(el.moon,(X-R)*s,(Y-R)*s,2*R*s,2*R*s);
       box(el.sun,(SUN-SUN_R)*s,(Y-SUN_R)*s,2*SUN_R*s,2*SUN_R*s);
       box(el.bloom,(SUN-486)*s,(Y-486)*s,972*s,972*s);
+      box(el.glory,(SUN-R*2.1)*s,(Y-R*2.1)*s,4.2*R*s,4.2*R*s);
       this.#moon.resize(2*R*s*dpr);
-      this.#dust.resize(s,dpr);
-      drawStars(el.stars,fieldW,fieldH,s,dpr,scene);
+      this.#stars.resize(fieldW,fieldH,SUN-fieldX/s,Y-fieldY/s,s,dpr,scene);
       this.#paint();
     }
 
     #paint() {
       if (!this.#ready || !this.#scale) return;
       const p=this.#position, el=this.#el;
-      const night=.7*p+.3*smooth(0,1,p);
+      const covered=obscuration(p);
+      const night=.62*p+.38*covered;
       const dusk=4*night*(1-night);
-      const eclipse=smooth(.64,1,p);
-      // Nothing between the two stops depends on direction or target theme.
+      const eclipse=smooth(.79,1,covered);
       // The same position always has the same lighting and lunar longitude.
       if (!this.#run?.animation) el.moon.style.transform=this.#translate(p);
       this.#moon.paint(p,night,dusk);
-      this.#dust.paint(this.#motion.matches ? 0 : p);
+      this.#stars.paint(p,this.#motion.matches);
       opacity(el.day,1-night);
       opacity(el.dusk,.57*dusk);
-      opacity(el.stars,smooth(.26,.985,p));
+      opacity(el.stars,smooth(.07,.37,p));
       opacity(el['night-floor'],smooth(0,.48,night));
       opacity(el['light-floor'],1-night);
       opacity(el['twilight-floor'],.47*dusk);
       opacity(el.shadow,1-smooth(.4,.93,p));
-      opacity(el.sun,1-smooth(.91,1,p));
-      opacity(el.bloom,(1-smooth(.7,1,p))*(.47+.52*dusk));
+      opacity(el.sun,1-smooth(.97,1,covered));
+      opacity(el.bloom,(1-covered)*(.47+.52*dusk));
       opacity(el.noon,1-smooth(.12,.94,p));
       opacity(el.glory,.65*eclipse);
       opacity(el.rim,.7*eclipse);
-      opacity(el.flare,.86*smooth(.74,.935,p)*(1-smooth(.935,1,p)));
+      opacity(el.flare,.86*smooth(.6,.936,covered)*(1-smooth(.936,1,covered)));
       if (this.#sync && this.hasAttribute('sky')) {
         const owner=skyOwner.get(this.ownerDocument);
         if (owner && owner!==this && owner.#sync && owner.hasAttribute('sky') && !this.#drag?.active) return;
@@ -751,7 +809,7 @@
       this.#schedule();
     }
     #schedule() {
-      if (!this.#frame && (this.#run || this.#dirty)) {
+      if (!this.#frame && (this.#run || this.#dirty || this.#stars.rate)) {
         this.#frame=requestAnimationFrame(this.#tick);
       }
     }
@@ -781,6 +839,8 @@
       if (this.#dirty || run) {
         this.#paint();
         this.#dirty=false;
+      } else if (this.#stars.rate) {
+        this.#stars.paint(this.#position,this.#motion.matches);
       }
       this.#schedule();
     };

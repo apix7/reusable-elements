@@ -43,32 +43,65 @@ const idle=page=>page.waitForFunction(()=>!part('.moon').getAnimations().length)
 const closeTo=(a,b,tol=.05)=>assert.ok(Math.abs(a-b)<=tol,a+' ≠ '+b);
 const shot=(page,name)=>page.screenshot({path:shotDir+'/'+name+'.png'});
 
-// Measure the rendered particles about the sun, independently of the
-// component's path equations. Normalize to the same units at every size.
-const dust=page=>page.evaluate(async()=>{
+// Follow the same bright star in the rendered sky throughout a drag.
+// The stars that miss the solar disc remain visible at totality.
+const starRadius=page=>page.evaluate(async()=>{
   await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
-  const canvas=part('.dust'), n=canvas.width;
-  const pixels=canvas.getContext('2d').getImageData(0,0,n,n).data;
-  let alpha=0, sum=0;
-  for(let i=3;i<pixels.length;i+=4) {
-    const a=pixels[i];
-    if (!a) continue;
-    const pixel=i>>2, x=pixel%n+.5-n/2, y=Math.floor(pixel/n)+.5-n/2;
-    sum+=a*Math.sqrt(x*x+y*y);
-    alpha+=a;
-  }
-  return alpha ? 1440*sum/(n*alpha) : 0;
+  if (!Number(part('.stars').style.opacity)) return 0;
+  const [x,y,w,h]=rect('.glints i');
+  const [sx,sy,sw,sh]=rect('.sun');
+  return Math.hypot(x+w/2-sx-sw/2,y+h/2-sy-sh/2)*912/rect('button')[2];
 });
 
-async function scrubParticles(page,layout) {
+async function checkStarlight(page) {
+  // Sample the same frame in the two directions. Most of the inclined
+  // paths approach the viewer on the way in. Their colours should swap.
+  const rays=await page.evaluate(async()=>{
+    const el=document.querySelector('eclipse-toggle'), frames=[];
+    const canvas=part('.stars canvas');
+    const frame=()=>new Promise(done=>requestAnimationFrame(done));
+    for (const dark of [true,false]) {
+      el.dark=dark;
+      const anim=part('.moon').getAnimations()[0];
+      anim.pause();
+      anim.currentTime=anim.effect.getTiming().duration/2;
+      await frame();
+      const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+      let white=0,red=0,blue=0,light=0,balance=0;
+      for(let i=0;i<data.length;i+=4) {
+        if(data[i+3]<24) continue;
+        if(Math.min(data[i],data[i+1],data[i+2])>220) white++;
+        else if(data[i]-data[i+2]>25) red++;
+        else if(data[i+2]-data[i]>25) blue++;
+        light+=data[i+3];
+        balance+=(data[i+2]-data[i])*data[i+3];
+      }
+      frames.push({white,red,blue,balance:balance/light,png:canvas.toDataURL()});
+      anim.finish();
+      await frame();
+      await frame();
+    }
+    return frames;
+  });
+  for(const [i,ray] of rays.entries()) {
+    await writeFile(shotDir+'/stars-'+(i?'out':'in')+'.png',Buffer.from(ray.png.split(',')[1],'base64'));
+    delete ray.png;
+    assert.ok(ray.white>0 && ray.blue+ray.red>0,'Expected white stars and tinted light');
+  }
+  assert.ok(rays[0].blue>rays[0].red && rays[1].red>rays[1].blue,'Doppler colour did not reverse');
+  console.log('PASS white cores and reversed blue/red balance',rays);
+  reports.push({starlight:rays});
+}
+
+async function scrubStars(page,layout) {
   const [left,top,d]=await page.evaluate(()=>rect('.moon'));
   const travel=(await page.evaluate(()=>rect('button')[2]))*481/912;
   const x=left+d/2,y=top+d/2;
   const move=async(fraction,offset=0)=>{
     await page.mouse.move(x+travel*fraction+offset,y);
-    return dust(page);
+    return starRadius(page);
   };
-  assert.equal(await dust(page),0);
+  assert.equal(await starRadius(page),0);
   await page.mouse.move(x,y);
   await page.mouse.down();
   const radii=[];
@@ -80,14 +113,21 @@ async function scrubParticles(page,layout) {
     if(p===.63) {
       await shot(page,layout==='scene'?'trails':'header-trails');
       await page.waitForTimeout(350);
-      assert.equal(await dust(page),radius,'Particles moved while the moon was still');
+      assert.equal(await starRadius(page),radius,'Stars moved while the moon was still');
       const step=await move(p,1);
-      assert.ok(step<radius && step>radius-12,'One-pixel drag did not move the particles smoothly');
-      assert.equal(await move(p),radius,'Reversing one pixel changed the particle path');
+      assert.ok(step<radius && step>radius-12,'One-pixel drag did not move the stars smoothly');
+      assert.equal(await move(p),radius,'Reversing one pixel changed the star path');
     }
   }
   assert.ok(radii[0]-radii.at(-1)>150);
-  assert.equal(await move(1),0);
+  assert.ok((radii[5]-radii[6])/.1>(radii[0]-radii[1])/.13,'Star did not accelerate inward');
+  const end=await move(1);
+  assert.ok(end>0 && end<radii.at(-1),'The tracked star should stay in the night sky');
+  if(layout==='scene') {
+    const hidden=await page.evaluate(()=>[...part('.glints').children].filter(
+      star=>star.style.visibility==='hidden').length);
+    assert.ok(hidden>0,'Expected stars to cross behind the sun');
+  }
   assert.equal(await move(.5),radii[2]);
   assert.equal(await move(0),0);
   await page.mouse.up();
@@ -139,9 +179,9 @@ try {
   await page.mouse.click(30,28);
   await checked(page,false);
   await shot(page,'day');
-  await scrubParticles(page,'scene');
+  await scrubStars(page,'scene');
+  await checkStarlight(page);
   await sampleTravel(page,'scene',true);
-  assert.equal(await dust(page),0);
   await shot(page,'night');
   await sampleTravel(page,'scene',false);
 
@@ -216,10 +256,11 @@ try {
   console.log('PASS mid-slide grab and interrupted return');
 
   await page.emulateMedia({reducedMotion:'reduce'});
+  const still=await starRadius(page);
   await page.mouse.move(x+travel,y);
   await page.mouse.down();
   await page.mouse.move(x+travel*.66,y);
-  assert.equal(await dust(page),0);
+  assert.equal(await starRadius(page),still);
   await page.mouse.up();
   await button.focus();
   for (const [key,on] of [['ArrowLeft',false],['Space',true],['Enter',false],['ArrowRight',true]]) {
@@ -236,7 +277,7 @@ try {
 
   const compact=await open('compact.html',640,360);
   await shot(compact,'header');
-  await scrubParticles(compact,'header');
+  await scrubStars(compact,'header');
   await sampleTravel(compact,'header',true);
   assert.equal(await compact.evaluate(()=>document.documentElement.dataset.theme),'dark');
   await compact.reload();
@@ -280,15 +321,15 @@ try {
     touchPoints:type==='touchEnd' ? [] : [{x:mx+md/2+p*md*481/378,y:my+md/2}]});
   await slide('touchStart',0);
   await slide('touchMove',.33);
-  const outer=await dust(mobile);
+  const outer=await starRadius(mobile);
   await slide('touchMove',.69);
-  const inner=await dust(mobile);
-  assert.ok(inner>0 && outer>inner,'Touch drag did not draw particles inward');
+  const inner=await starRadius(mobile);
+  assert.ok(inner>0 && outer>inner,'Touch drag did not draw stars inward');
   await slide('touchMove',0);
   await slide('touchEnd');
   await idle(mobile);
   await checked(mobile,false);
-  assert.equal(await dust(mobile),0);
+  assert.equal(await starRadius(mobile),0);
   await touch.detach();
   await mobile.getByRole('switch').tap();
   await checked(mobile,true);
