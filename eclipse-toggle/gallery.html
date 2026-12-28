@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eclipse Toggle · Motion gallery</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; font: 15px/1.4 var(--font-sans, system-ui, sans-serif); color: var(--foreground) }
+  html:not([data-inline]) {
+    color-scheme: dark;
+    --foreground: #f6f5fa;
+    --muted-foreground: #b3b2c5;
+    --secondary: #24242e;
+    --card: #191920;
+    --border: #34343e;
+    --ring: #aabffd;
+    --radius: 15px;
+    background: #101014;
+  }
+  html:not([data-inline]) main { max-width: 1112px; margin: auto; padding: clamp(16px, 4vw, 48px) }
+  header, .tools, .controls, button, a, .picker { display: flex; align-items: center }
+  header, .controls { justify-content: space-between; flex-wrap: wrap; gap: 12px }
+  header { margin: 0 0 18px }
+  h1 { display: flex; align-items: center; gap: 13px; font-size: clamp(22px, 3vw, 32px);
+       letter-spacing: -.055em; font-weight: 600; margin: 0 }
+  .orb { width: 1em; height: 1em; border-radius: 50%; background: #16161d;
+    box-shadow: inset -3px -1px 1px #ffeac5, 2px 0 12px #eeac686b, inset 1px 0 1px #58576e }
+  [data-inline] h1 { display: none }
+  [data-inline] .tools { width: 100%; justify-content: space-between }
+  .tools { gap: 12px }
+  .mode { display: flex; padding: 3px; border-radius: 11px; background: var(--card); border: 1px solid var(--border) }
+  button, a, select { color: inherit; background: transparent; font: inherit; cursor: pointer }
+  button, a { justify-content: center; border-radius: 8px; border: none; text-decoration: none;
+      font-size: 13px; font-weight: 560; padding: 0 12px; min-height: 36px; gap: 7px; white-space: nowrap }
+  button:hover, a:hover, .mode [aria-pressed="true"] { background: var(--secondary) }
+  button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+  .mode button { color: var(--muted-foreground) }
+  .mode [aria-pressed="true"] { color: var(--foreground) }
+  #play { color: var(--background, #101014); background: var(--foreground); min-height: 42px; padding: 0 16px; border-radius: 11px }
+  #play:hover { opacity: .86 }
+  #play:disabled { opacity: .5; cursor: wait }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+  #pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px }
+  article { border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); overflow: hidden; min-width: 0 }
+  .picker { margin: 10px 12px; position: relative }
+  select { appearance: none; width: 100%; padding: 7px 28px 7px 4px; font-weight: 600;
+      border: 0; border-radius: 6px; letter-spacing: -.015em; font-size: 16px }
+  option { background: var(--card); color: var(--foreground) }
+  .picker svg { position: absolute; right: 6px; pointer-events: none }
+  iframe { display: block; width: 100%; aspect-ratio: 20/13; border: none; background: #eee9e3 }
+  .controls { padding: 9px 7px; gap: 2px; color: var(--muted-foreground) }
+  .controls > * { padding: 0 9px }
+  .controls :is(button,a):hover { color: var(--foreground) }
+  textarea { display: block; color: inherit; background: var(--secondary); border: none;
+      resize: none; padding: 12px; font: 12px/1.6 var(--font-mono, monospace); width: 100% }
+  @media (max-width: 600px) {
+    #pair { grid-template-columns: 1fr }
+    .tools { width: 100%; justify-content: space-between; gap: 4px }
+    button, #play { padding: 0 10px }
+    .picker { margin: 6px 10px }
+    .controls { padding: 5px }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span class="orb" aria-hidden="true"></span>Eclipse Toggle</h1>
+    <div class="tools">
+      <div class="mode" role="group" aria-label="Layout">
+        <button type="button" aria-pressed="true">Scene</button>
+        <button type="button" aria-pressed="false">Compact</button>
+      </div>
+      <button type="button" id="play" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l13 8-13 8Z" fill="currentColor"/></svg>
+        Play both
+      </button>
+    </div>
+  </header>
+  <div id="pair"></div>
+  <template id="panel">
+    <article>
+      <label class="picker">
+        <select></select>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </label>
+      <iframe></iframe>
+      <div class="controls">
+        <a>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>
+          <span>View JS</span>
+        </a>
+        <button type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 15H3V5a2 2 0 0 1 2-2h10v1"/></svg>
+          <span aria-live="polite">Copy HTML</span>
+        </button>
+      </div>
+    </article>
+  </template>
+</main>
+<script>
+  // Each revision registers the same custom element. A frame gives it a
+  // private registry, so both scripts can run unmodified and side by side.
+  const sources={};
+  const names=["Spark burst","Inward sparks","Falling stars","Black hole","Star warp","Centered pull","Depth and trails"];
+  const play=document.querySelector('#play');
+  const modes=[...document.querySelectorAll('.mode button')];
+  const panels=[];
+  let scene=true;
+  function setLayout() {
+    for (const [i,mode] of modes.entries()) mode.setAttribute('aria-pressed',String((i===0)===scene));
+    for (const panel of panels) {
+      panel.toggle?.toggleAttribute('scene',scene);
+      panel.node.querySelector('textarea')?.remove();
+    }
+  }
+  modes.forEach((mode,i)=>mode.onclick=()=>{ scene=i===0; setLayout(); });
+  play.onclick=()=>{
+    for (const panel of panels) panel.toggle.dark=!panel.toggle.dark;
+  };
+
+  for (const initial of [1,7]) {
+    const node=document.querySelector('#panel').content.firstElementChild.cloneNode(true);
+    const select=node.querySelector('select'), frame=node.querySelector('iframe');
+    const download=node.querySelector('a'), copy=node.querySelector('button');
+    const status=copy.querySelector('span');
+    const panel={node};
+    panels.push(panel);
+    select.setAttribute('aria-label','Animation '+panels.length);
+    names.forEach((name,i)=>select.add(new Option('Var '+(i+1)+' · '+name,i+1)));
+    select.value=initial;
+    document.querySelector('#pair').append(node);
+    let url, timer, filename;
+    function show() {
+      const n=Number(select.value);
+      const title=select.selectedOptions[0].text;
+      const file=n===7?'eclipse-toggle.js':'variants/var-'+n+'.js';
+      clearTimeout(timer);
+      status.textContent='Copy HTML';
+      node.querySelector('textarea')?.remove();
+      node.setAttribute('aria-label',title);
+      frame.title=title;
+      filename=file.split('/').pop();
+      if (sources[n]) {
+        if (url) URL.revokeObjectURL(url);
+        url=URL.createObjectURL(new Blob([sources[n]],{type:'text/javascript'}));
+        download.href=url;
+        download.download=filename;
+        download.querySelector('span').textContent='Download JS';
+      } else {
+        // The unpacked examples already have the actual files on disk.
+        // Browsers can ignore the download attribute on file: URLs.
+        download.href='./'+file;
+        download.target='_blank';
+        download.rel='noopener';
+      }
+      panel.toggle=null;
+      play.disabled=true;
+      frame.onload=()=>{
+        const el=frame.contentDocument.querySelector('eclipse-toggle');
+        if (!el?.shadowRoot) return;
+        panel.toggle=el;
+        el.toggleAttribute('scene',scene);
+        play.disabled=!panels.every(p=>p.toggle);
+      };
+      const script=sources[n]?'<script>'+sources[n]:'<script src="./'+file+'">';
+      frame.srcdoc='<!doctype html><html lang="en"><meta charset="utf-8"><title>'+title+'</title>'+
+        '<style>body{position:absolute;inset:0;margin:0;display:grid;place-items:center;overflow:hidden;background:#edeae7}'+
+        '@media (prefers-reduced-motion:no-preference){body{transition:background-color .45s ease}}'+
+        'body:has([dark]){background:#101116}eclipse-toggle[scene]{width:100%;height:100%}'+
+        'eclipse-toggle:not([scene]){width:116px}</style>'+
+        '<body><eclipse-toggle scene demo label="'+title+' dark mode"></eclipse-toggle>'+script+'</'+'script></body></html>';
+    }
+    select.onchange=show;
+    show();
+    copy.onclick=async()=>{
+      const markup='<script defer src="./'+filename+'"></'+'script>\n'+
+        '<eclipse-toggle'+(scene?' scene':'')+' sync></eclipse-toggle>';
+      clearTimeout(timer);
+      node.querySelector('textarea')?.remove();
+      try {
+        await navigator.clipboard.writeText(markup);
+        status.textContent='Copied';
+      } catch {
+        const text=document.createElement('textarea');
+        text.setAttribute('aria-label','HTML for '+frame.title);
+        text.readOnly=true;
+        text.rows=4;
+        text.value=markup;
+        node.append(text);
+        text.select();
+        status.textContent='HTML selected';
+      }
+      timer=setTimeout(()=>status.textContent='Copy HTML',1800);
+    };
+  }
+</script>
+</body>
+</html>

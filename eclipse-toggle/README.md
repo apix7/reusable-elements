@@ -1,15 +1,33 @@
-# Eclipse toggle
+# Eclipse Toggle
 
 A reusable light and dark mode switch for modern browsers. One JavaScript file draws the entire scene using Canvas 2D and CSS. No video, images, fonts, network requests, frameworks or runtime dependencies.
 
+## Choose an animation
+
+Open [gallery.html](./gallery.html) locally to compare any two versions. Both menus list the seven versions in the order they were made. Try **Play both** to compare the timing or drag either switch by hand. Choose **Scene** or **Compact** and use **Copy HTML**. Put the script from **View JS** beside the page you paste into. The self-contained gallery has **Download JS** instead.
+
+| Var | Motion | Standalone script | Working page |
+| --- | --- | --- | --- |
+| 1 | Spark burst | [var-1.js](./variants/var-1.js) | [Var 1 example](./examples/var-1.html) |
+| 2 | Inward sparks | [var-2.js](./variants/var-2.js) | [Var 2 example](./examples/var-2.html) |
+| 3 | Falling stars | [var-3.js](./variants/var-3.js) | [Var 3 example](./examples/var-3.html) |
+| 4 | Black hole | [var-4.js](./variants/var-4.js) | [Var 4 example](./examples/var-4.html) |
+| 5 | Star warp | [var-5.js](./variants/var-5.js) | [Var 5 example](./examples/var-5.html) |
+| 6 | Centered pull | [var-6.js](./variants/var-6.js) | [Var 6 example](./examples/var-6.html) |
+| 7 | Depth and trails | [eclipse-toggle.js](./eclipse-toggle.js) | [Var 7 example](./examples/var-7.html) |
+
+Var 7 is the current version. Vars 1–6 preserve their original motion and timing, including the outward burst in Var 1 and the ring that stays visible in Var 4. All seven register the same `<eclipse-toggle>` element, so choose one script per page. The gallery runs the two selections in separate frames.
+
 ## Add it to a website
 
-Copy [eclipse-toggle.js](./eclipse-toggle.js) into your public assets. In the downloadable bundle, use the copy in `site/`. Load it once, then place the element wherever you need it.
+Copy the script you chose into your public assets. For example, put Var 7 in `/ui/`, load it once and place a switch wherever you need it.
 
 ```html
 <script defer src="/ui/eclipse-toggle.js"></script>
 <eclipse-toggle sync style="width: 112px"></eclipse-toggle>
 ```
+
+For Var 2, put [var-2.js](./variants/var-2.js) in the same folder and change the script source to `/ui/var-2.js`. The element and its attributes work the same way in every version.
 
 The switch has a transparent surround. Set its width and let the height follow automatically. Its default width is 96 CSS pixels. Avoid clipping overflow immediately around the pill if you want the stars to extend beyond it.
 
@@ -58,11 +76,11 @@ control.addEventListener('change', ({detail}) => {
 
 The read-only `theme` property returns `light` or `dark`. The boolean properties `dark` and `disabled` reflect their HTML attributes. Programmatic updates are silent. Set `label` to the accessible name in your site's language, for example `label="حالت تاریک"`. The default is “Dark mode”.
 
-The switch accepts clicks, touch, horizontal drags, Space, Enter and the left and right arrow keys. Drag the moon towards the sun to draw the stars inward. Slow down to follow a single star, pause to hold its position or drag back to retrace its path. Releasing the moon finishes the motion from the same position.
+The switch accepts clicks, touch, horizontal drags, Space, Enter and the left and right arrow keys. In Var 7, drag the moon towards the sun to draw the stars inward. Slow down to follow a single star, pause to hold its position or drag back to retrace its path. Releasing the moon finishes the motion from the same position.
 
 Reduced motion skips the slide and keeps the stars still. For a one-time demo, use `scene demo` without `sync`. Any input takes control.
 
-## Motion and light
+## Motion and light in Var 7
 
 The same stars form the moving field and the night sky. Distant stars drift slowly. Nearer stars accelerate towards the centre of the sun, curve near its rim and pass behind it at different times. Each star's position follows the moon, so reversing a drag retraces the same path.
 
@@ -72,8 +90,17 @@ Each trail follows the path its star just travelled. A slow drag leaves a short 
 
 ## Examples and testing
 
-Open [index.html](./index.html) for the interactive scene or [compact.html](./compact.html) for the smaller switch. Both work offline.
+Open [index.html](./index.html) for the current interactive scene or [compact.html](./compact.html) for a switch in a header. The seven example pages above each play their own animation once. All examples work offline.
 
-Run `node pack.mjs` from the component source folder to build self-contained examples in `dist/`. Open `Try-Eclipse.html` to drag the moon, `Motion.html` for a daylight-to-night round trip or `Header.html` for the smaller switch.
+Run `node pack.mjs` from the component source folder to build self-contained pages in `dist/`. Open `Variations.html` for the comparison gallery, `Var-1.html` through `Var-7.html` for individual demos, or `Header.html` for the current compact switch. The `site/` subfolder keeps the scripts separate so you can copy just the one you need.
 
-For optional browser checks, install `playwright-core` and set `CHROME_PATH` to a Chromium executable. Run `node check.mjs` against the source or set `ECLIPSE_DEMO` to an assembled site folder. The checks compare starlight at simulated 30, 60 and 120 Hz and with uneven frame intervals. They also cover star paths, colour shifts, one-pixel drags, pauses and reversals, the moon's size, scrolling, keyboard and touch input, theme sync, reduced motion and offline operation.
+To regenerate the animated README previews, run `node render-previews.mjs` with `playwright-core`, Chromium and FFmpeg with the `libwebp_anim` encoder installed. Set `CHROME_PATH` to the Chromium executable. The renderer steps through both directions of each example at 30 frames per second and saves a looping WebP in `previews/`. The component never loads these files.
+
+For browser checks, run `node check.mjs` with the same Chromium setup. The checks cover all seven example pages, the comparison gallery and clipboard fallback. They also test Var 7's star paths and exposure at 30, 60 and 120 Hz, one-pixel drags, reversals, keyboard and touch input, theme sync, reduced motion and offline operation.
+
+To check the packaged files and compare each gallery download against its source, run these commands from the component directory.
+
+```sh
+node pack.mjs
+ECLIPSE_DEMO=dist/site ECLIPSE_GALLERY=dist/Variations.html node check.mjs
+```

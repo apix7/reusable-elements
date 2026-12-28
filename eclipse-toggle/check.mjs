@@ -2,7 +2,7 @@
 // must work offline. Playwright and Chromium are only used by this test.
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {mkdir,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -14,7 +14,7 @@ const errors=[], requests=[], reports=[];
 const shotDir='shots/motion';
 await mkdir(shotDir,{recursive:true});
 
-async function open(pageName,width,height,options={}) {
+async function loadPage(pageName,width,height,options={}) {
   const page=await browser.newPage({viewport:{width,height},offline:true,...options});
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{ if(!r.url().startsWith('file:')) requests.push(r.url()); });
@@ -25,7 +25,9 @@ async function open(pageName,width,height,options={}) {
       return create(name,...args);
     };
     window.changes=[];
-    document.addEventListener('change',e=>changes.push(e.detail.theme));
+    document.addEventListener('change',e=>{
+      if (e.target.localName==='eclipse-toggle') changes.push(e.detail.theme);
+    });
     window.part=selector=>document.querySelector('eclipse-toggle').shadowRoot.querySelector(selector);
     window.rect=selector=>{
       const {x,y,width,height}=part(selector).getBoundingClientRect();
@@ -34,6 +36,10 @@ async function open(pageName,width,height,options={}) {
   });
   page.setDefaultTimeout(9000);
   await page.goto(file(pageName));
+  return page;
+}
+async function open(pageName,width,height,options={}) {
+  const page=await loadPage(pageName,width,height,options);
   await page.waitForFunction(()=>customElements.get('eclipse-toggle') && part('button').offsetWidth>0);
   return page;
 }
@@ -298,6 +304,92 @@ async function sampleTravel(page,label,toDark) {
   console.log('PASS',label,toDark?'night':'day',rows.length,'samples, max geometry change',worst);
 }
 
+async function checkVersions() {
+  const gallery=await loadPage('gallery.html',850,570,{reducedMotion:'reduce'});
+  const play=gallery.getByRole('button',{name:'Play both'});
+  const left=gallery.locator('article').first();
+  const waitReady=()=>gallery.waitForFunction(()=>!document.querySelector('#play').disabled);
+  const states=()=>gallery.evaluate(()=>Array.from(document.querySelectorAll('iframe'),frame=>{
+    const el=frame.contentDocument.querySelector('eclipse-toggle');
+    return [el.theme,el.hasAttribute('scene'),el.shadowRoot.querySelector('.moon').getAnimations().length];
+  }));
+  await waitReady();
+  await gallery.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:async html=>{ window.copied=html; }
+    }});
+  });
+  for (let i=1;i<=7;i++) {
+    const name=i===7?'eclipse-toggle.js':'var-'+i+'.js';
+    const path=i===7?name:'variants/'+name;
+    const page=await open('examples/var-'+i+'.html',640,416);
+    assert.equal(await page.locator('script[src]').getAttribute('src'),'../'+path);
+    const [start,mid,end]=await page.evaluate(async()=>{
+      const el=document.querySelector('eclipse-toggle');
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+      el.disabled=true; el.dark=false; el.disabled=false; // Cancel autoplay.
+      const start=rect('.moon');
+      el.dark=true;
+      const motion=part('.moon').getAnimations()[0];
+      motion.pause();
+      motion.currentTime=motion.effect.getTiming().duration/2;
+      await frame();
+      const mid=rect('.moon');
+      motion.finish();
+      await frame();
+      return [start,mid,rect('.moon')];
+    });
+    assert.ok(start[0]<mid[0] && mid[0]<end[0]);
+    for (const index of [1,2,3]) {
+      closeTo(start[index],mid[index]);
+      closeTo(start[index],end[index]);
+    }
+    await page.getByRole('switch').press('ArrowLeft');
+    await checked(page,false);
+    await page.close();
+
+    await left.getByRole('combobox').selectOption(String(i));
+    await waitReady();
+    const link=left.getByRole('link');
+    assert.equal(await link.getAttribute('href'),'./'+path);
+    assert.equal(await link.getAttribute('target'),'_blank');
+    await left.getByRole('button').click();
+    assert.equal(await gallery.evaluate(()=>window.copied),
+      '<script defer src="./'+name+'"></script>\n<eclipse-toggle scene sync></eclipse-toggle>');
+    await play.click();
+    assert.deepEqual(await states(),[['dark',true,0],['dark',true,0]]);
+    await play.click();
+    assert.deepEqual(await states(),[['light',true,0],['light',true,0]]);
+  }
+  await gallery.setViewportSize({width:360,height:780});
+  await gallery.getByRole('button',{name:'Compact'}).click();
+  assert.deepEqual(await states(),[['light',false,0],['light',false,0]]);
+  assert.equal(await gallery.evaluate(()=>document.documentElement.scrollWidth),360);
+  await gallery.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+  await left.getByRole('button').click();
+  assert.equal(await left.getByRole('textbox').inputValue(),
+    '<script defer src="./eclipse-toggle.js"></script>\n<eclipse-toggle sync></eclipse-toggle>');
+  await gallery.close();
+  console.log('PASS all seven demos, gallery controls, script links, copy and offline fallback');
+  if (process.env.ECLIPSE_GALLERY) {
+    const packed=await loadPage(resolve(process.env.ECLIPSE_GALLERY),850,570,{reducedMotion:'reduce'});
+    const first=packed.locator('article').first();
+    for (let i=1;i<=7;i++) {
+      await first.getByRole('combobox').selectOption(String(i));
+      await packed.waitForFunction(()=>!document.querySelector('#play').disabled);
+      const name=i===7?'eclipse-toggle.js':'var-'+i+'.js';
+      const [download]=await Promise.all([
+        packed.waitForEvent('download'),first.getByRole('link').click()
+      ]);
+      assert.equal(download.suggestedFilename(),name);
+      const expected=await readFile(resolve(base,i===7?name:'variants/'+name));
+      assert.deepEqual(await readFile(await download.path()),expected);
+    }
+    await packed.close();
+    console.log('PASS all seven gallery downloads match their original scripts');
+  }
+}
+
 try {
   const page=await open('index.html',960,720);
   const button=page.getByRole('switch',{name:'Dark mode'});
@@ -486,6 +578,7 @@ try {
   await plain.close();
   console.log('PASS standalone fallback when the animation API and storage are unavailable');
 
+  await checkVersions();
   assert.deepEqual(errors,[]);
   assert.deepEqual(requests,[]);
   console.log('PASS no external requests or media');
