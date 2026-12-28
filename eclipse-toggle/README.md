@@ -64,11 +64,11 @@ Reduced motion skips the slide and keeps the stars still. For a one-time demo, u
 
 ## Motion and light
 
-One star field supplies the moving lights and the night sky. The moon's position controls how far the stars travel towards the centre of the sun. They accelerate as they approach, and the discs hide stars that pass behind them.
+The same stars form the moving field and the night sky. Distant stars drift slowly. Nearer stars accelerate towards the centre of the sun, curve near its rim and pass behind it at different times. Each star's position follows the moon, so reversing a drag retraces the same path.
 
 The glow shifts towards blue for motion towards the viewer and red for motion away. The effect is exaggerated for small screens. The moon and sun's overlap controls the eclipse lighting.
 
-The trails follow the same paths as the stars. They bend gradually near the sun, with the curves mirrored on opposite sides. Reverse the drag to retrace the paths or pause to let the trails fade in place. The warp affects only moving starlight.
+Each trail follows the path its star just travelled. A slow drag leaves a short glimmer. A quick sweep stretches the light into a tapered arc. When you pause, the stars stop immediately and the trails fade over about a tenth of a second.
 
 ## Examples and testing
 
@@ -76,4 +76,4 @@ Open [index.html](./index.html) for the interactive scene or [compact.html](./co
 
 Run `node pack.mjs` from the component source folder to build self-contained examples in `dist/`. Open `Try-Eclipse.html` to drag the moon, `Motion.html` for a daylight-to-night round trip or `Header.html` for the smaller switch.
 
-For optional browser checks, install `playwright-core` and set `CHROME_PATH` to a Chromium executable. Run `node check.mjs` against the source or set `ECLIPSE_DEMO` to an assembled site folder. The checks cover star paths, colour shifts, one-pixel drags, pauses and reversals, the moon's size, scrolling, keyboard and touch input, theme sync, reduced motion and offline operation.
+For optional browser checks, install `playwright-core` and set `CHROME_PATH` to a Chromium executable. Run `node check.mjs` against the source or set `ECLIPSE_DEMO` to an assembled site folder. The checks compare starlight at simulated 30, 60 and 120 Hz and with uneven frame intervals. They also cover star paths, colour shifts, one-pixel drags, pauses and reversals, the moon's size, scrolling, keyboard and touch input, theme sync, reduced motion and offline operation.

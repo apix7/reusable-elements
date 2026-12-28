@@ -102,19 +102,25 @@ async function checkWarp(page) {
     const [x,y,w,h]=rect('.stars'), [sx,sy,sw,sh]=rect('.sun');
     const cx=(sx+sw/2-x)*canvas.width/w, cy=(sy+sh/2-y)*canvas.height/h;
     const frame=()=>new Promise(done=>requestAnimationFrame(done));
-    const curve=c.quadraticCurveTo;
-    let direction,stat;
+    const curve=c.quadraticCurveTo, stroke=c.stroke;
+    let direction,stat,bend;
     const results=[];
     c.quadraticCurveTo=function(ax,ay,bx,by) {
+      bend=Math.abs(ay);
+      return curve.call(this,ax,ay,bx,by);
+    };
+    // Only the centreline is stroked. Its transformed x axis runs from
+    // the star to the end of its trail, even when the drag reverses.
+    c.stroke=function() {
       const m=this.getTransform(), rx=m.e-cx, ry=m.f-cy;
-      const length=Math.hypot(bx,by);
+      const length=Math.hypot(m.a,m.b);
       if(length>1) {
-        const alignment=direction*(rx*bx+ry*by)/(Math.hypot(rx,ry)*length);
+        const alignment=direction*(rx*m.a+ry*m.b)/(Math.hypot(rx,ry)*length);
         stat.minAlignment=Math.min(stat.minAlignment,alignment);
         stat.trails++;
-        if(Math.abs(ax*by-ay*bx)>.5*length) stat.curved++;
+        if(bend*length>.5) stat.curved++;
       }
-      return curve.call(this,ax,ay,bx,by);
+      return stroke.call(this);
     };
     try {
       for(direction of [1,-1]) {
@@ -144,7 +150,7 @@ async function checkWarp(page) {
         anim.finish();
         await frame();
       }
-    } finally { delete c.quadraticCurveTo; }
+    } finally { delete c.quadraticCurveTo; delete c.stroke; }
     return results;
   });
   for(const motion of report) {
@@ -154,6 +160,63 @@ async function checkWarp(page) {
   }
   reports.push({starFlow:report});
   console.log('PASS centred star motion and curved trails in both directions',report);
+}
+
+// Drive the same fraction of the real slide on different frame schedules.
+// Compare the rendered light at the same position, including a missed frame.
+async function checkExposure(page) {
+  const report=await page.evaluate(()=>{
+    const el=document.querySelector('eclipse-toggle');
+    const canvas=part('.stars canvas'), c=canvas.getContext('2d');
+    const light=()=>{
+      const data=c.getImageData(0,0,canvas.width,canvas.height).data;
+      let sum=0;
+      for (let i=3;i<data.length;i+=4) sum+=data[i];
+      return sum;
+    };
+    const raf=window.requestAnimationFrame;
+    let render,now=performance.now()+200;
+    window.requestAnimationFrame=cb=>{render=cb;return 1;};
+    try {
+      el.dark=true;
+      const anim=part('.moon').getAnimations()[0];
+      anim.pause();
+      const duration=anim.effect.getTiming().duration;
+      const step=(dt,t)=>{
+        anim.currentTime=t;
+        now+=dt;
+        render(now);
+      };
+      const sample=(steps,speed=1)=>{
+        const end=duration*.68;
+        let t=end-steps.reduce((a,b)=>a+b)*speed;
+        step(120,t);
+        for (const dt of steps) step(dt,t+=dt*speed);
+        return light();
+      };
+      const regular=[4,8,16].map(n=>sample(Array(n).fill(1000*4/30/n)));
+      const uneven=sample([16,17,33,51,16]);
+      step(45,duration*.68);
+      const fading=light();
+      const slow=sample(Array(8).fill(1000/60),.2);
+      step(120,duration*.68);
+      const held=light();
+      step(200,duration*.68);
+      const settled=light();
+      step(120,duration);
+      el.dark=false;
+      part('.moon').getAnimations()[0].finish();
+      render(performance.now());
+      return {regular,uneven,fading,slow,held,settled};
+    } finally { window.requestAnimationFrame=raf; }
+  });
+  const {regular,uneven,fading,slow,held,settled}=report;
+  for(const value of [...regular,uneven]) closeTo(value/regular[1],1,.03);
+  assert.ok(uneven>fading && fading>held,'Stopping should leave a fading exposure');
+  assert.equal(held,settled,'The stars must settle completely during a pause');
+  assert.ok(regular[1]>slow && slow>held,'Trails should soften on a slow drag and fade on hold');
+  reports.push({exposure:report});
+  console.log('PASS consistent starlight at 30, 60, 120 Hz and uneven intervals',report);
 }
 
 async function scrubStars(page,layout) {
@@ -245,6 +308,7 @@ try {
   await scrubStars(page,'scene');
   await checkStarlight(page);
   await checkWarp(page);
+  await checkExposure(page);
   await sampleTravel(page,'scene',true);
   await shot(page,'night');
   await sampleTravel(page,'scene',false);
